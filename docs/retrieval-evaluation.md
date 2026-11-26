@@ -1,5 +1,8 @@
 # Retrieval evaluation pilot
 
+The [offline answer-quality protocol](answer-evaluation.md) uses saved
+answers and their exact evidence to review a separate part of the pipeline.
+
 The 30 human-authored questions are a local pilot for testing the evaluation process. The checked-in `scripts/questions.json` is a template in a clean checkout. Use an approved local copy of the labeled dataset. Keep corpus identifiers, questions, excerpts, and review records outside published results unless cleared for sharing.
 
 ## Validate the dataset

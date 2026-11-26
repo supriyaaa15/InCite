@@ -20,6 +20,7 @@ from chromadb.api.models.Collection import Collection as ChromaCollection
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+import fitz
 import httpx
 from requests.adapters import HTTPAdapter
 from sqlalchemy import event, select, text
@@ -741,6 +742,48 @@ def test_http_prompts_use_fresh_evidence_and_user_history(corpus, provider, monk
         assert {citation["document_name"] for citation in body["citations"]} == {"alpha.pdf", "beta.pdf"}
     assert history.status_code == 200
     assert [entry["content"] for entry in history.json()] == [RECENT_USER, OLD_ASSISTANT, question, body["message"]]
+
+
+def test_http_citation_preserves_physical_pdf_page_and_excerpt(corpus, monkeypatch, provider):
+    monkeypatch.setattr(settings, "RETRIEVAL_MODE", "hybrid")
+    monkeypatch.setattr(ingestion_service, "get_embedder", lambda: SimpleNamespace(
+        encode=lambda texts: SimpleNamespace(tolist=lambda: [[1.0, 0.0] for _ in texts]),
+    ))
+    document_id = uuid4()
+    pdf = scratch / "uploads" / f"{document_id}.pdf"
+    pdf.parent.mkdir(parents=True, exist_ok=True)
+    with fitz.open() as fixture:
+        fixture.new_page()  # A blank first page must still count toward physical page numbering.
+        fixture.new_page().insert_text((72, 72), "Fixture overview. The calibration marker is blue.")
+        fixture.save(str(pdf))
+    corpus.db.add(Document(
+        id=document_id, collection_id=corpus.second_owned_id, filename="fixture.pdf",
+        file_path=str(pdf), status=DocumentStatus.processing,
+    ))
+    corpus.db.commit()
+    ingestion_service.ingest_document(str(document_id))
+    assert corpus.db.get(Document, document_id).status == DocumentStatus.ready
+    assert corpus.db.scalar(select(Chunk.chroma_id).where(Chunk.document_id == document_id)) == f"{document_id}_p2_c0"
+
+    headers = auth(corpus.owner_id)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/collections/{corpus.second_owned_id}/chat",
+            headers=headers, json={"message": "What color is the calibration marker?"},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        history = client.get(f"/sessions/{body['session_id']}/messages", headers=headers)
+
+    [(schema, prompt)] = provider
+    assert schema == "AnswerWithReasoning"
+    assert "[Page 2, fixture.pdf]\nFixture overview. The calibration marker is blue." in prompt
+    [card] = body["citations"]
+    assert card["document_name"] == "fixture.pdf"
+    assert card["page_number"] == 2
+    assert card["excerpt"] == "The calibration marker is blue."
+    assert history.status_code == 200
+    assert history.json()[-1]["citations"] == [card]
 
 
 @pytest.mark.parametrize("question", QUESTIONS)

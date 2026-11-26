@@ -348,3 +348,28 @@ and its type checks on lines 248 and 454 need a future local update to
 confirmed that the utility raises `ModuleNotFoundError` for `langchain_core`.
 The tracked benchmark imported and returned the same canonical ID from a
 retrieval result and a citation mapping.
+
+## Offline answer-quality evaluation foundation
+
+Added [an offline review protocol](answer-evaluation.md) and a validator for
+private saved answers, their exact prompt evidence, and the citation cards
+returned to the user. The validator summarizes reviewer judgments across five
+dimensions and leaves missing judgments pending. Structural validity allows
+recording incorrect source references and unsupported answers for review.
+
+Tests verify that Q&A cards come from eligible evidence supplied to the
+provider, retain the SQL filename and physical PDF page, and display an
+excerpt from the corresponding passage. A synthetic PDF with a blank first
+page exercises ingestion, retrieval, the chat API, and saved history.
+Empty or below-threshold evidence triggers refusal without generation.
+Provider exhaustion surfaces the Q&A error state even when retrieved cards
+remain visible. A mocked unsupported claim and inline reference still pass
+through beside a valid card. These tests establish provenance and error
+behavior. Human review is needed to judge claim support.
+
+Python 3.11.18 and pytest 8.3.5 passed all 195 unit tests and all 46
+PostgreSQL/Chroma integration tests with zero failures or skips. The runner
+used disposable PostgreSQL 16.14, temporary Chroma storage, deterministic
+embeddings, and mocked provider responses. It removed the PostgreSQL
+container. The runs reported existing Pydantic and Starlette/AnyIO
+deprecations. No live Groq responses or answer-quality scores were collected.

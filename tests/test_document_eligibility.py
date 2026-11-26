@@ -250,13 +250,65 @@ class TestDocumentEligibility(unittest.TestCase):
         provider.assert_not_called()
 
     def test_qa_prompt_and_citations_only_include_eligible_chunks(self):
-        self.vector_candidates(self.deleted, self.ready)
+        self.ready.page_content = "Fixture overview. The marker is blue."
+        self.ready.metadata["page_number"] = 3
+        self.second.page_content = "The marker is stored in the cabinet."
+        self.second.metadata["page_number"] = 7
+        self.vector_candidates(self.deleted, self.foreign, self.ready, self.second)
         with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], "test")) as provider:
-            result = self.chat("What is covered?")
+            result = self.chat("What color is the marker?")
         prompt = provider.call_args.args[0]
-        self.assertIn("[Page 1, ready.pdf]", prompt)
-        self.assertNotIn("deleted", prompt)
+        self.assertIn("[Page 3, ready.pdf]\nFixture overview. The marker is blue.", prompt)
+        self.assertIn("[Page 7, another.pdf]\nThe marker is stored in the cabinet.", prompt)
+        for excluded in ("deleted", "foreign", "untrusted.pdf"):
+            self.assertNotIn(excluded, prompt)
+        self.assertEqual(result[3], [
+            {"document_name": "ready.pdf", "page_number": 3, "excerpt": "The marker is blue.", "score": 0.7},
+            {"document_name": "another.pdf", "page_number": 7,
+             "excerpt": "The marker is stored in the cabinet.", "score": 0.6},
+        ])
+
+    def test_qa_refuses_when_all_eligible_chunks_are_below_threshold(self):
+        self.vector_candidates(self.ready)
+        with patch.object(settings, "MIN_CITATION_SCORE", 0.95), \
+             patch.object(chat_service, "_invoke_with_fallback") as provider:
+            result = self.chat("What is covered?")
+        provider.assert_not_called()
+        self.assertEqual(result[1], chat_service._no_confidence_answer()[0])
+        self.assertEqual(result[3], [])
+        self.assertEqual(result[4], "none")
+
+    def test_qa_provider_failure_is_reported_as_error_even_with_citations(self):
+        self.vector_candidates(self.ready)
+        provider = Mock()
+        provider.generate_structured.side_effect = RuntimeError("Synthetic structured response failure")
+        provider.generate_text.side_effect = RuntimeError("Synthetic plain response failure")
+        with patch.object(chat_service, "get_llm", return_value=provider), \
+             patch.object(settings, "LLM_FALLBACK_MODELS", ""):
+            result = self.chat("What is covered?")
+        provider.generate_structured.assert_called_once()
+        provider.generate_text.assert_called_once()
+        self.assertIn("Please try again later.", result[1])
+        self.assertEqual(result[4], "error")
+        self.assertEqual(result[5], [])
         self.assertEqual([citation["document_name"] for citation in result[3]], ["ready.pdf"])
+
+    def test_qa_citation_provenance_does_not_validate_an_unsupported_claim(self):
+        self.ready.page_content = "The marker is blue."
+        self.vector_candidates(self.ready)
+        unsupported = "The marker is red. [Page 99, unrelated.pdf]"
+        provider = Mock()
+        provider.generate_structured.return_value = chat_service.AnswerWithReasoning(
+            answer=unsupported, reasoning="Fixture",
+        )
+        with patch.object(chat_service, "get_llm", return_value=provider):
+            result = self.chat("What color is the marker?")
+        prompt, _ = provider.generate_structured.call_args.args
+        self.assertIn("[Page 1, ready.pdf]\nThe marker is blue.", prompt)
+        self.assertEqual(result[1], unsupported)
+        self.assertEqual(result[3], [
+            {"document_name": "ready.pdf", "page_number": 1, "excerpt": "The marker is blue.", "score": 0.9},
+        ])
 
     def test_comparison_and_recommendation_prompts_only_include_eligible_chunks(self):
         self.vector_candidates(self.processing, self.ready, self.deleted, self.second, self.foreign)
