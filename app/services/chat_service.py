@@ -545,12 +545,11 @@ def send_message(
             else:
                 confidence = "low"
         # Excerpted version is what actually leaves the server — API response
-        # and what gets persisted in Message.citations. Built from the
-        # filtered list — a citation too weak to inform the answer shouldn't
-        # be shown as if it did.
+        # and what gets persisted in Message.citations. Only attach cards
+        # when a model answered using the filtered evidence.
         public_citations = retrieval_service.to_public(
-            filtered_citations if filtered_citations else [], message_text
-        )
+            filtered_citations, message_text
+        ) if model_used else []
         recommended_documents = []
         comparison_sections = []
 

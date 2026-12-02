@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import time
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -58,6 +58,7 @@ from app.main import app
 from app.models import ChatSession, Chunk, Collection, Document, Message, User
 from app.models.chat import MessageRole
 from app.models.document import DocumentStatus
+from app.models.query_log import QueryLog
 from app.repositories import document_repository
 from app.services import chat_service, comparison_service, deletion_cleanup, deletion_service, ingestion_service, retrieval_service
 
@@ -784,6 +785,40 @@ def test_http_citation_preserves_physical_pdf_page_and_excerpt(corpus, monkeypat
     assert card["excerpt"] == "The calibration marker is blue."
     assert history.status_code == 200
     assert history.json()[-1]["citations"] == [card]
+    assert corpus.db.scalar(
+        select(QueryLog.retrieved_chunk_ids).join(Message).where(Message.session_id == UUID(body["session_id"]))
+    ) == [f"{document_id}_p2_c0"]
+
+
+def test_http_provider_failure_does_not_publish_or_save_citation_cards(corpus, monkeypatch):
+    monkeypatch.setattr(settings, "RETRIEVAL_MODE", "vector")
+    monkeypatch.setattr(settings, "LLM_FALLBACK_MODELS", "")
+    prompts = []
+
+    def fail(prompt, *args):
+        prompts.append(prompt)
+        raise RuntimeError("Synthetic provider failure")
+
+    monkeypatch.setattr(chat_service, "get_llm", lambda model: SimpleNamespace(
+        generate_structured=fail, generate_text=fail,
+    ))
+    headers = auth(corpus.owner_id)
+    with TestClient(app) as client:
+        response = client.post(f"/collections/{corpus.collection_id}/chat",
+                               headers=headers, json={"message": QUESTIONS[0]})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        history = client.get(f"/sessions/{body['session_id']}/messages", headers=headers)
+
+    assert len(prompts) == 2 and all("Synthetic alpha evidence." in prompt for prompt in prompts)
+    assert body["confidence"] == "error"
+    assert "Please try again later." in body["message"]
+    assert body["citations"] == []
+    assert history.status_code == 200
+    assert history.json()[-1]["citations"] == []
+    assert set(corpus.db.scalar(
+        select(QueryLog.retrieved_chunk_ids).join(Message).where(Message.session_id == UUID(body["session_id"]))
+    )) == {corpus.chunks[key][1] for key in ("alpha", "beta")}
 
 
 @pytest.mark.parametrize("question", QUESTIONS)

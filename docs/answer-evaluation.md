@@ -9,9 +9,45 @@ to the model. **Claim-level support** means the passage actually supports a
 statement the answer makes. The first can be tested with synthetic documents and
 a mocked model. The second requires reading the answer and evidence. A genuine
 card can accompany an unsupported claim or an incorrect inline page reference.
-Normal Q&A can still show retrieved cards with an explicit provider error.
+Normal Q&A shows cards from the filtered prompt evidence when a model returns
+an answer. An empty or below-threshold result produces a refusal with no
+cards. If every provider attempt fails, the error response and its saved
+history entry carry no cards. Internal query logs still retain retrieved IDs
+for debugging.
 Comparisons and recommendations return no citation cards and can show a generic
 introduction with empty results after a provider error.
+
+## AQ05 pilot result
+
+AQ05 passed an offline claim-level review. Five factual claims were supported
+and two were partially supported. Neither qualification changed the core
+answer. Both concerned wording broader than the supplied evidence. This was
+one generated answer against a fixed evidence set and cannot establish
+overall answer reliability. The frozen replay bypassed citation-card generation.
+The question, raw response, and detailed review remain private.
+
+## Citation-card verification
+
+Q&A uses PostgreSQL eligibility checks to restrict retrieved chunks to ready
+documents in the authorized collection. The service filters these chunks by
+retrieval score, labels the surviving text with its filename and physical PDF
+page, and supplies it to the model. When generation succeeds, the service
+derives the public cards from that same evidence. Each card carries a
+filename, page, excerpt, and retrieval score. Document and canonical chunk
+IDs remain available internally.
+
+Synthetic tests use a mocked provider to check prompt-to-card provenance,
+exclusion of inaccessible and ineligible evidence, refusal without eligible
+evidence, and provider failure. A disposable PostgreSQL and Chroma fixture
+checks the canonical chunk ID and physical page number for a PDF with a blank
+first page, then checks the API response and stored history. These checks
+exercise the source data behind the cards. Claim support and coverage still
+require a separate review of the generated answer.
+
+The offline run passed 195 unit tests and 47 integration tests with no
+failures or skips. The integration runner used disposable PostgreSQL and
+Chroma and a mocked provider. The API and history were verified end to end.
+The frontend rendering path was inspected in source.
 
 ## Save a private batch
 

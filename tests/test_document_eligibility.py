@@ -278,7 +278,7 @@ class TestDocumentEligibility(unittest.TestCase):
         self.assertEqual(result[3], [])
         self.assertEqual(result[4], "none")
 
-    def test_qa_provider_failure_is_reported_as_error_even_with_citations(self):
+    def test_qa_provider_failure_reports_error_without_citation_cards(self):
         self.vector_candidates(self.ready)
         provider = Mock()
         provider.generate_structured.side_effect = RuntimeError("Synthetic structured response failure")
@@ -291,7 +291,7 @@ class TestDocumentEligibility(unittest.TestCase):
         self.assertIn("Please try again later.", result[1])
         self.assertEqual(result[4], "error")
         self.assertEqual(result[5], [])
-        self.assertEqual([citation["document_name"] for citation in result[3]], ["ready.pdf"])
+        self.assertEqual(result[3], [])
 
     def test_qa_citation_provenance_does_not_validate_an_unsupported_claim(self):
         self.ready.page_content = "The marker is blue."
