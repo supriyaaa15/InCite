@@ -432,3 +432,32 @@ checks for both modes, field validation, password toggle and keyboard order,
 expired-session redirect, theme persistence and system changes, and 320 px
 and 390 px layouts. Five screenshots used synthetic data. No backend files,
 dependencies, or persistent application data were changed.
+
+## Research library dashboard
+
+Replaced the basic collection grid with a responsive library showing real
+collection counts and creation dates. Added local name search, four sort
+orders, and separate loading, empty, error, and no-match states. Cards are
+links with an independent keyboard-accessible action disclosure.
+
+The protected shell owns the collection list. The dashboard and both sidebars
+read it, and confirmed mutations update it locally. Native create and delete
+dialogs validate input, prevent duplicate submits, display API errors, and
+restore focus. A 202 deletion hides the collection and reports pending cleanup
+while preserving existing chats.
+
+The isolated Vite production build passed. Headless Chrome with a synthetic
+loopback API and external requests blocked passed list loading and retry,
+navigation without a second list fetch, search and sorting, creation and
+deletion success and failure, cancellation, keyboard focus, theme switching,
+and layouts at 320, 390, 768, and 1440 px. Six screenshots were captured.
+No backend code, dependency declarations, or real collections changed.
+
+The final review reserved two lines for card titles and kept the full name
+on the link for assistive technology. The desktop heading uses 44–48 px at
+the default root size and retains its earlier mobile sizing. Sidebar
+shortcuts sort a copy of the collection list newest first. The production
+build and mocked browser suite passed again. The checks verified that a
+long title kept the same row height, exposed its full accessible name,
+and fit at 320, 390, 768, and 1440 px. Changing the dashboard sort did
+not change sidebar ordering.

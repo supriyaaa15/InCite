@@ -154,6 +154,56 @@
   justify-self: start;
 }
 
+.sidebar-collections {
+  min-width: 0;
+}
+
+.sidebar-collections h2 {
+  margin: 0 var(--space-3) var(--space-2);
+  color: var(--color-sidebar-muted);
+  font-family: var(--font-body);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.sidebar-collections ul {
+  display: grid;
+  gap: var(--space-1);
+  max-height: min(34vh, 21rem);
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.sidebar-collections li {
+  min-width: 0;
+}
+
+.sidebar-collections a {
+  display: block;
+  align-content: center;
+  min-height: var(--control-size);
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--color-text);
+  font-size: var(--text-small);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-collections a:hover,
+.sidebar-collections a[aria-current] {
+  background: var(--color-selected);
+  color: var(--color-primary);
+}
+
+.workspace-shell[data-sidebar="compact"] .workspace-sidebar .sidebar-collections {
+  display: none;
+}
+
 .workspace-main {
   min-width: 0;
   padding: var(--space-10) var(--shell-gutter) var(--space-12);

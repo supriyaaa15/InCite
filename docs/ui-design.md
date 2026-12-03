@@ -43,12 +43,37 @@ and redirects when the failing request sent a Bearer token. Registration still
 creates the account and then signs in using the existing API. The appearance
 control shares the application's light, dark, and system preference.
 
+## Research library
+
+The library shows a count from the loaded collection list and formats each
+collection's creation date. The responsive cards use real links and a separate
+action disclosure. Long card titles are visually limited to two lines, while
+the link retains the full accessible name. The desktop editorial heading is
+44–48 px at the default root size, with separate fluid sizing on mobile.
+Search and all four sort choices run on a copy of the
+loaded list. Loading, an unavailable list, an empty library, and a search with
+zero matches each have their own state.
+
+One collection list lives in the protected shell. The library receives it
+through the router outlet, and the desktop and mobile sidebars use the same
+data for shortcuts. The shortcuts sort a copy newest-created first, independent
+of the dashboard sort. Successful creation and deletion update the shared
+list locally, so navigation and mutations need no second list request.
+
+Create and delete use native modal dialogs. The create form trims the name
+and validates the API's 1–200 character limit. Both dialogs show errors inline,
+allow one submission at a time, and restore focus on dismissal. Escape is
+available while no request is pending. Deletion retains existing chats. A
+202 response removes the collection from the interface and reports that file
+cleanup is pending. A failed request leaves the collection visible.
+
 ## Scope
 
 The design foundation establishes tokens, appearance preferences, and the
 responsive authenticated shell. The authentication phase redesigns login and
-signup. The library, document-management, and three-panel chat redesigns can
-build on the shell. Later source work should label excerpts as sources supplied
-to the answer and keep retrieval scores separate from answer accuracy.
+signup. The library phase redesigns the collection dashboard and adds sidebar
+shortcuts. Document management and the three-panel chat redesign remain
+separate phases. Later source work should label excerpts as sources supplied to
+the answer and keep retrieval scores separate from answer accuracy.
 
 PDF delivery and reliable jumps to physical pages need an authenticated file endpoint and stable citation-to-document IDs. Persisted renaming, true streaming, and server-wide search also need API work. The shell keeps the existing React, Vite, React Router, React Markdown, and CSS stack.

@@ -1,4 +1,4 @@
-import { Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import Layout from "./components/Layout";
@@ -14,7 +14,7 @@ function ProtectedLayout() {
     return <main className="auth-screen"><LoadingState>Checking your session...</LoadingState></main>;
   }
   if (!token) return <Navigate to="/login" replace />;
-  return <Layout><Outlet /></Layout>;
+  return <Layout />;
 }
 
 export default function App() {

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useMatch } from "react-router-dom";
+import { Link, Outlet, useLocation, useMatch } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import useCollectionLibrary from "../hooks/useCollectionLibrary";
 import ThemeSelector from "./ThemeSelector";
 import { Button, IconButton } from "./ui";
 
-function SidebarContent({ currentLibrary, onNavigate, onClose }) {
+function SidebarContent({ currentLibrary, collections, activeCollectionId, onNavigate, onClose }) {
   const { user, logout } = useAuth();
 
   return (
@@ -28,6 +29,25 @@ function SidebarContent({ currentLibrary, onNavigate, onClose }) {
           <span className="sidebar-link-label">Research library</span>
         </Link>
       </nav>
+      {collections.length > 0 && (
+        <nav className="sidebar-collections" aria-label="Collection shortcuts">
+          <h2>Collections</h2>
+          <ul>
+            {collections.map((collection) => (
+              <li key={collection.id}>
+                <Link
+                  to={`/collections/${collection.id}`}
+                  aria-current={collection.id === activeCollectionId ? "location" : undefined}
+                  title={collection.name}
+                  onClick={onNavigate}
+                >
+                  {collection.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
       <div className="sidebar-footer">
         <ThemeSelector />
         <div className="sidebar-account">
@@ -39,10 +59,16 @@ function SidebarContent({ currentLibrary, onNavigate, onClose }) {
   );
 }
 
-export default function Layout({ children }) {
+export default function Layout() {
+  const { token } = useAuth();
+  const library = useCollectionLibrary(token);
+  const collections = library.status === "ready"
+    ? [...library.collections].sort((left, right) => new Date(right.created_at) - new Date(left.created_at))
+    : [];
   const { pathname } = useLocation();
   const workspace = useMatch("/collections/:collectionId/chat");
   const isLibrary = pathname === "/";
+  const activeCollectionId = useMatch("/collections/:collectionId/*")?.params.collectionId;
   const [compact, setCompact] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawer = useRef(null);
@@ -70,7 +96,7 @@ export default function Layout({ children }) {
     <div className="workspace-shell" data-sidebar={compact ? "compact" : "expanded"}>
       <a className="skip-link" href="#workspace-main">Skip to content</a>
       <aside className="workspace-sidebar" id="workspace-sidebar" aria-label="Sidebar">
-        <SidebarContent currentLibrary={isLibrary} />
+        <SidebarContent currentLibrary={isLibrary} collections={collections} activeCollectionId={activeCollectionId} />
       </aside>
       <div>
         <header className="workspace-topbar">
@@ -111,7 +137,7 @@ export default function Layout({ children }) {
             )}
           </nav>
         </header>
-        <main id="workspace-main" className="workspace-main" tabIndex={-1}>{children}</main>
+        <main id="workspace-main" className="workspace-main" tabIndex={-1}><Outlet context={library} /></main>
       </div>
       <dialog
         ref={drawer}
@@ -120,7 +146,13 @@ export default function Layout({ children }) {
         aria-label="Workspace navigation"
         onClose={() => setDrawerOpen(false)}
       >
-        <SidebarContent currentLibrary={isLibrary} onNavigate={closeDrawer} onClose={closeDrawer} />
+        <SidebarContent
+          currentLibrary={isLibrary}
+          collections={collections}
+          activeCollectionId={activeCollectionId}
+          onNavigate={closeDrawer}
+          onClose={closeDrawer}
+        />
       </dialog>
     </div>
   );

@@ -30,6 +30,7 @@
   --color-info: #315773;
   --color-info-surface: #e7eef4;
   --color-scrim: rgb(20 26 22 / 52%);
+  --color-card-shadow: rgb(32 40 34 / 8%);
   --shadow-panel: 0 18px 50px rgb(32 40 34 / 10%);
 
   --font-display: "Source Serif 4", Georgia, serif;
@@ -102,5 +103,6 @@
   --color-info: #b7d4ea;
   --color-info-surface: #263746;
   --color-scrim: rgb(8 12 9 / 70%);
+  --color-card-shadow: rgb(0 0 0 / 22%);
   --shadow-panel: 0 18px 50px rgb(0 0 0 / 30%);
 }

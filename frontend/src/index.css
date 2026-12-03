@@ -116,96 +116,7 @@ button {
   margin-top: 0;
 }
 
-.inline-form {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  margin-bottom: 24px;
-  padding: 16px;
-  background: var(--paper-raised);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.inline-form input {
-  flex: 1;
-  padding: 10px 12px;
-  border: var(--border-width) solid var(--color-control-border);
-  border-radius: var(--radius-control);
-  font-family: var(--font-body);
-  font-size: 0.95rem;
-  background: var(--paper);
-  color: var(--ink);
-}
-
-.inline-form input:focus {
-  border-color: var(--citation);
-}
-
-.inline-form .error-banner {
-  width: 100%;
-}
-
-/* Collections grid */
-.collection-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
-  gap: 16px;
-}
-
-.collection-card {
-  position: relative;
-  min-width: 0;
-  text-align: left;
-  background: var(--paper-raised);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-family: var(--font-body);
-}
-
-.collection-card:hover {
-  border-color: var(--citation);
-}
-
-.collection-card-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.collection-card-link {
-  color: inherit;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.collection-card-link::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-panel);
-}
-
-.collection-card-link:focus-visible::after {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-}
-
-.collection-card .btn-icon-delete {
-  position: relative;
-}
-
-.collection-card h3 {
-  font-size: 1.05rem;
-  font-family: var(--font-display);
-}
-
-/* Icon delete buttons — used on collection cards, document rows, session items */
+/* Icon delete buttons for document rows and session items */
 .btn-icon-delete {
   flex-shrink: 0;
   width: 24px;
@@ -892,9 +803,6 @@ button {
     height: max(22rem, 60svh);
   }
 
-  .inline-form {
-    flex-wrap: wrap;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
