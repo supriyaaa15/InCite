@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, ErrorState } from "./ui";
 
-export default function CollectionDialog({ collection, onSubmit, onClose }) {
+export default function CollectionDialog({ collection, document, onSubmit, onClose }) {
   const heading = useId();
   const description = useId();
   const inputId = useId();
@@ -12,7 +12,7 @@ export default function CollectionDialog({ collection, onSubmit, onClose }) {
   const [submitting, setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState(null);
   const [requestError, setRequestError] = useState(null);
-  const deleting = Boolean(collection);
+  const deleting = Boolean(collection || document);
 
   useEffect(() => {
     mounted.current = true;
@@ -50,8 +50,9 @@ export default function CollectionDialog({ collection, onSubmit, onClose }) {
     }
   }
 
-  const submitText = deleting ? "Delete collection" : "Create collection";
+  const submitText = document ? "Delete document" : deleting ? "Delete collection" : "Create collection";
   const pendingText = deleting ? "Requesting deletion..." : "Creating collection...";
+  const title = document ? "Delete this document?" : deleting ? "Delete this collection?" : "New collection";
 
   return (
     <dialog
@@ -62,14 +63,22 @@ export default function CollectionDialog({ collection, onSubmit, onClose }) {
       onClose={onClose}
       onCancel={(event) => { if (inFlight.current) event.preventDefault(); }}
     >
-      <h2 id={heading}>{deleting ? "Delete this collection?" : "New collection"}</h2>
-      {deleting ? (
+      <h2 id={heading}>{title}</h2>
+      {document && (
+        <p id={description}>
+          <strong className="library-dialog-filename">{document.filename}</strong> will be removed from this
+          collection and excluded from retrieval. The PDF and its indexed content are scheduled for
+          cleanup. Existing chats are kept. This request cannot be undone.
+        </p>
+      )}
+      {collection && (
         <p id={description}>
           <strong>{collection.name}</strong> will disappear from your library and search.
           Its PDFs and indexed content are scheduled for cleanup. Existing chats are kept.
           This request cannot be undone.
         </p>
-      ) : <p id={description}>Keep related PDFs together in a collection.</p>}
+      )}
+      {!deleting && <p id={description}>Keep related PDFs together in a collection.</p>}
 
       {requestError && <ErrorState>{requestError}</ErrorState>}
       <form onSubmit={submit} noValidate aria-busy={submitting}>

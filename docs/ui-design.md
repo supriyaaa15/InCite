@@ -21,7 +21,7 @@ Source Serif 4 is for headings and the wordmark, Inter for interface and body te
 
 [Shared components](../frontend/src/components/ui.jsx) provide buttons and icon buttons, page headings, and simple loading, empty, and error states. Use labeled native inputs and selects, a real link for navigation, a button for an action, and a visible keyboard focus indicator. Keep destructive actions reachable without hover. Use status text alongside color, and let dialogs handle focus containment and Escape. Use the skip link to bypass navigation. Respect reduced motion for transitions and chat scrolling.
 
-Retain the existing inputs and document badge markup until their screen-specific redesign. Forms and controls can use token-backed CSS without a JavaScript wrapper. The header and login appearance control share the same theme selector.
+Forms and controls can use token-backed CSS without a JavaScript wrapper. The header and login appearance control share the same theme selector.
 
 ## Authentication
 
@@ -67,13 +67,46 @@ available while no request is pending. Deletion retains existing chats. A
 202 response removes the collection from the interface and reports that file
 cleanup is pending. A failed request leaves the collection visible.
 
+## Collection documents
+
+The collection page shows the collection name and links to the existing chat
+route through **Open workspace**. The summary counts all loaded documents
+before search filters the visible rows by filename. Rows show the backend's
+processing, ready, or failed status, page counts when available, and any
+processing error the API returns. Filenames wrap within their column and
+show an ellipsis after two lines, including names with no spaces. The heading
+still exposes the full filename to assistive technology. Hovering or focusing
+the heading reveals the full name, and Escape dismisses the tooltip. Deletion
+confirmation also shows the full name.
+
+Drag and drop and the keyboard-accessible file picker use the same single-PDF
+upload. The browser checks basic file type hints. The server enforces the
+configured file size and page limits and validates the PDF itself. The upload
+area displays the default 20 MB limit. Upload activity is separate from
+ingestion status.
+**Open workspace** remains available when the collection is empty or has no
+ready documents.
+
+The page refreshes the document list every three seconds after the previous
+request completes while at least one document is processing. A refresh error
+leaves the last known statuses visible and offers a retry. Leaving the
+collection cancels outstanding page requests and polling timers. An upload or
+deletion already accepted by the server can still finish after navigation.
+
+Document deletion uses the same native modal pattern as collection deletion.
+Confirmation explains what is removed from retrieval and that existing chats
+are kept. A successful 202 response hides the row and reports pending cleanup.
+An API failure leaves the row visible and the dialog open for retry or
+cancellation.
+
 ## Scope
 
 The design foundation establishes tokens, appearance preferences, and the
 responsive authenticated shell. The authentication phase redesigns login and
 signup. The library phase redesigns the collection dashboard and adds sidebar
-shortcuts. Document management and the three-panel chat redesign remain
-separate phases. Later source work should label excerpts as sources supplied to
+shortcuts. The collection detail phase redesigns PDF upload and document
+management. The three-panel chat redesign remains a separate phase.
+Later source work should label excerpts as sources supplied to
 the answer and keep retrieval scores separate from answer accuracy.
 
 PDF delivery and reliable jumps to physical pages need an authenticated file endpoint and stable citation-to-document IDs. Persisted renaming, true streaming, and server-wide search also need API work. The shell keeps the existing React, Vite, React Router, React Markdown, and CSS stack.

@@ -461,3 +461,38 @@ build and mocked browser suite passed again. The checks verified that a
 long title kept the same row height, exposed its full accessible name,
 and fit at 320, 390, 768, and 1440 px. Changing the dashboard sort did
 not change sidebar ordering.
+
+
+## Collection detail and PDF upload redesign
+
+Redesigned the collection detail page inside the existing shell. The page
+shows real document counts, status and available page counts, filename search,
+and a link to the existing chat route. Long filenames wrap on narrow screens.
+Drag and drop and the file picker share one upload path. Client-side checks
+catch an obvious non-PDF or multiple files. File contents and configured size
+and page limits remain enforced by the API.
+
+Status polling uses one collection list request at a time while PDFs are
+processing. Refresh errors leave the last known statuses visible for retry.
+Leaving the collection aborts the page's requests and clears its timer. Native
+deletion confirmation displays API errors inline and keeps the row on failure.
+An accepted deletion removes the row and reports pending cleanup.
+
+The isolated Vite production build passed. Headless Chrome with a synthetic
+loopback API verified both upload inputs, invalid input and server rejections,
+duplicate submission protection, processing-to-ready updates, polling retry and
+cancellation on navigation, deletion cancellation and failure, accepted
+asynchronous deletion, filename search, long filenames, themes, and layouts at
+320, 390, 768, and 1440 px. Six screenshots were captured. The browser run used
+mocked ingestion and deletion responses, so it did not verify real server
+processing or physical cleanup.
+
+The final visual review limits filenames to two lines with an ellipsis,
+including unbroken names. The full name stays available to assistive
+technology, on hover and keyboard focus, and in deletion confirmation.
+Workspace navigation remains available with no ready documents. Upload guidance
+calls 20 MB the default and leaves enforcement to the configured server limit.
+The production build and mocked browser suite passed again. The checks covered
+the filename clamp and status/action separation at 320, 390, 768, and 1440 px,
+tooltip dismissal, the full accessible filename, and the empty collection's
+workspace link. The browser environment used synthetic data.
