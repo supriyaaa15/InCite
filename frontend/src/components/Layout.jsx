@@ -1,23 +1,127 @@
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useMatch } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import ThemeSelector from "./ThemeSelector";
+import { Button, IconButton } from "./ui";
 
-export default function Layout({ children }) {
+function SidebarContent({ currentLibrary, onNavigate, onClose }) {
   const { user, logout } = useAuth();
 
   return (
-    <div className="layout">
-      <header className="layout-header">
-        <Link to="/" className="layout-brand">
-          InCite
+    <div className="sidebar-content">
+      <div className={onClose ? "mobile-menu-header" : undefined}>
+        <Link to="/" className="shell-brand" onClick={onNavigate}>
+          <span className="book-mark" aria-hidden="true" />
+          <span className="shell-wordmark">InCite</span>
         </Link>
-        <div className="layout-header-right">
-          <span className="layout-user">{user?.email}</span>
-          <button className="btn-link" onClick={logout}>
-            Log out
-          </button>
+        {onClose && <IconButton label="Close navigation" onClick={onClose}>{"\u00d7"}</IconButton>}
+      </div>
+      <nav aria-label="Workspace navigation">
+        <Link
+          to="/"
+          className="sidebar-link"
+          aria-current={currentLibrary ? "page" : undefined}
+          title="Research library"
+          onClick={onNavigate}
+        >
+          <span className="library-icon" aria-hidden="true" />
+          <span className="sidebar-link-label">Research library</span>
+        </Link>
+      </nav>
+      <div className="sidebar-footer">
+        <ThemeSelector />
+        <div className="sidebar-account">
+          {user?.email && <span>{user.email}</span>}
+          <Button onClick={logout}>Log out</Button>
         </div>
-      </header>
-      <main className="layout-main">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+export default function Layout({ children }) {
+  const { pathname } = useLocation();
+  const workspace = useMatch("/collections/:collectionId/chat");
+  const isLibrary = pathname === "/";
+  const [compact, setCompact] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawer = useRef(null);
+
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 56rem)");
+    function closeOnDesktop(event) {
+      if (event.matches && drawer.current?.open) drawer.current.close();
+    }
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, []);
+
+  function openDrawer() {
+    if (drawer.current.open) return;
+    drawer.current.showModal();
+    setDrawerOpen(true);
+  }
+
+  function closeDrawer() {
+    drawer.current.close();
+  }
+
+  return (
+    <div className="workspace-shell" data-sidebar={compact ? "compact" : "expanded"}>
+      <a className="skip-link" href="#workspace-main">Skip to content</a>
+      <aside className="workspace-sidebar" id="workspace-sidebar" aria-label="Sidebar">
+        <SidebarContent currentLibrary={isLibrary} />
+      </aside>
+      <div>
+        <header className="workspace-topbar">
+          <div className="workspace-desktop-only">
+            <IconButton
+              label={compact ? "Expand sidebar" : "Collapse sidebar"}
+              aria-controls="workspace-sidebar"
+              aria-expanded={!compact}
+              onClick={() => setCompact((previous) => !previous)}
+            >
+              <span className="sidebar-toggle-icon" />
+            </IconButton>
+          </div>
+          <div className="workspace-mobile-only">
+            <IconButton
+              label="Open navigation"
+              aria-controls="workspace-mobile-menu"
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              onClick={openDrawer}
+            >
+              <span className="sidebar-toggle-icon" />
+            </IconButton>
+          </div>
+          <nav className="workspace-breadcrumb" aria-label="Breadcrumb">
+            {isLibrary ? <span aria-current="page">Research library</span> : (
+              <>
+                <Link to="/">Research library</Link>
+                <span aria-hidden="true">/</span>
+                {workspace ? (
+                  <>
+                    <Link to={`/collections/${workspace.params.collectionId}`}>Documents</Link>
+                    <span aria-hidden="true">/</span>
+                    <span aria-current="page">Chat</span>
+                  </>
+                ) : <span aria-current="page">Documents</span>}
+              </>
+            )}
+          </nav>
+        </header>
+        <main id="workspace-main" className="workspace-main" tabIndex={-1}>{children}</main>
+      </div>
+      <dialog
+        ref={drawer}
+        id="workspace-mobile-menu"
+        className="workspace-mobile-menu"
+        aria-label="Workspace navigation"
+        onClose={() => setDrawerOpen(false)}
+      >
+        <SidebarContent currentLibrary={isLibrary} onNavigate={closeDrawer} onClose={closeDrawer} />
+      </dialog>
     </div>
   );
 }

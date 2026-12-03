@@ -391,3 +391,24 @@ A running application container without auto-reload must be restarted or
 recreated to load updated Python code, even when the source is bind-mounted.
 Recreate the app container if its Compose environment has changed. No
 container was restarted or recreated during this change.
+
+## UI redesign foundation and application shell
+
+Kept React, Vite, React Router, React Markdown, and plain CSS. Added semantic
+light and dark tokens and a local appearance preference that follows the OS by
+default. Existing screens now share a persistent protected layout with desktop
+sidebar collapse, native mobile navigation, breadcrumbs, and a skip link.
+The existing two-pane chat adapts to narrow widths while the sources-panel
+redesign remains deferred. See the [UI design guide](ui-design.md) for the
+tokens, component conventions, and API-dependent features.
+
+The PATH shims reported errors, so verification used the existing Node
+24.14.0 and npm 11.9.0 executables directly. Vite 5.4.21 built the frontend
+in an isolated copy without local environment files. Headless Chrome used a
+synthetic loopback API with external requests blocked. It passed auth redirect,
+sign-in and sign-out, protected routes, sidebar persistence, theme persistence
+and system changes, chat history and reply rendering, and mobile keyboard
+dismissal with focus restoration. The layout was checked at 320, 390, 768,
+900, and 1440 CSS pixels, and synthetic screenshots were saved locally.
+The light sidebar label measured 5.14:1 against its background. No packages
+were installed and no application server or persistent data was used.

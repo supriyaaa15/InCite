@@ -1,53 +1,35 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { ThemeProvider } from "./context/ThemeContext";
+import Layout from "./components/Layout";
+import { LoadingState } from "./components/ui";
 import LoginPage from "./pages/LoginPage";
 import CollectionsPage from "./pages/CollectionsPage";
 import CollectionDetailPage from "./pages/CollectionDetailPage";
 import ChatPage from "./pages/ChatPage";
 
-function ProtectedRoute({ children }) {
+function ProtectedLayout() {
   const { token, loading } = useAuth();
-  if (loading) return null; // avoid a flash-redirect while we're still checking the token
+  if (loading) {
+    return <main className="auth-screen"><LoadingState>Checking your session...</LoadingState></main>;
+  }
   if (!token) return <Navigate to="/login" replace />;
-  return children;
-}
-
-function AppRoutes() {
-  return (
-    <Routes>
-      <Route path="/login" element={<LoginPage />} />
-      <Route
-        path="/"
-        element={
-          <ProtectedRoute>
-            <CollectionsPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/collections/:collectionId"
-        element={
-          <ProtectedRoute>
-            <CollectionDetailPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/collections/:collectionId/chat"
-        element={
-          <ProtectedRoute>
-            <ChatPage />
-          </ProtectedRoute>
-        }
-      />
-    </Routes>
-  );
+  return <Layout><Outlet /></Layout>;
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppRoutes />
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route element={<ProtectedLayout />}>
+            <Route index element={<CollectionsPage />} />
+            <Route path="collections/:collectionId" element={<CollectionDetailPage />} />
+            <Route path="collections/:collectionId/chat" element={<ChatPage />} />
+          </Route>
+        </Routes>
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

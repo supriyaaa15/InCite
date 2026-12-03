@@ -3,7 +3,7 @@ import { useParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import Layout from "../components/Layout";
+import { PageHeader } from "../components/ui";
 
 export default function ChatPage() {
   const { collectionId } = useParams();
@@ -36,7 +36,8 @@ export default function ChatPage() {
   }, [token, collectionId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    bottomRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
   }, [messages]);
 
   async function loadSession(session) {
@@ -70,8 +71,7 @@ export default function ChatPage() {
     setError(null);
   }
 
-  async function handleDeleteSession(e, id) {
-    e.stopPropagation(); // don't also trigger loadSession
+  async function handleDeleteSession(id) {
     if (sending) return;
 
     const confirmed = window.confirm("Delete this chat? This can't be undone.");
@@ -188,10 +188,8 @@ export default function ChatPage() {
   }
 
   return (
-    <Layout>
-      <div className="page-header">
-        <h2>{collection?.name ?? "Loading..."}</h2>
-      </div>
+    <>
+      <PageHeader title={collection?.name ?? "Loading..."} />
 
       <div className="chat-layout">
         <aside className="chat-sidebar">
@@ -208,16 +206,19 @@ export default function ChatPage() {
               <div
                 key={s.id}
                 className={`session-item ${s.id === sessionId ? "session-item-active" : ""}`}
-                onClick={() => loadSession(s)}
-                onKeyDown={(e) => e.key === "Enter" && loadSession(s)}
-                role="button"
-                tabIndex={0}
-                aria-disabled={sending}
               >
-                <span className="session-item-title">{s.title || "Untitled chat"}</span>
+                <button
+                  className="session-item-title"
+                  type="button"
+                  disabled={sending}
+                  aria-current={s.id === sessionId ? "true" : undefined}
+                  onClick={() => loadSession(s)}
+                >
+                  {s.title || "Untitled chat"}
+                </button>
                 <button
                   className="btn-icon-delete btn-icon-delete-sm"
-                  onClick={(e) => handleDeleteSession(e, s.id)}
+                  onClick={() => handleDeleteSession(s.id)}
                   title="Delete chat"
                   aria-label={`Delete chat: ${s.title || "Untitled chat"}`}
                 >
@@ -345,6 +346,7 @@ export default function ChatPage() {
           <form className="chat-input-row" onSubmit={handleSubmit}>
             <input
               type="text"
+              aria-label="Question for this collection"
               placeholder="Ask a question about this collection..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -356,6 +358,6 @@ export default function ChatPage() {
           </form>
         </div>
       </div>
-    </Layout>
+    </>
   );
 }

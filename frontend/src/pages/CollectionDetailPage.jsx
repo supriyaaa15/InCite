@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import Layout from "../components/Layout";
+import { PageHeader } from "../components/ui";
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -125,11 +125,10 @@ export default function CollectionDetailPage() {
   }
 
   return (
-    <Layout>
+    <>
       {error && <div className="error-banner">{error}</div>}
 
-      <div className="page-header">
-        <h2>{collection?.name ?? "Loading..."}</h2>
+      <PageHeader title={collection?.name ?? "Loading..."}>
         <div className="page-header-actions">
           <button
             className="btn-secondary btn-compact"
@@ -152,7 +151,7 @@ export default function CollectionDetailPage() {
           style={{ display: "none" }}
           onChange={handleFileChange}
         />
-      </div>
+      </PageHeader>
 
       {/* Upload error banner — shown when the server rejects the file
           immediately (validation failure) or the upload request itself fails. */}
@@ -229,6 +228,6 @@ export default function CollectionDetailPage() {
           </div>
         ))}
       </div>
-    </Layout>
+    </>
   );
 }

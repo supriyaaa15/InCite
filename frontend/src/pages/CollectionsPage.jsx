@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import Layout from "../components/Layout";
+import { EmptyState, ErrorState, LoadingState, PageHeader } from "../components/ui";
 
 export default function CollectionsPage() {
   const { token } = useAuth();
-  const navigate = useNavigate();
 
   const [collections, setCollections] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -47,8 +46,7 @@ export default function CollectionsPage() {
     }
   }
 
-  async function handleDelete(e, collectionId, name) {
-    e.stopPropagation(); // don't also trigger the card's navigate
+  async function handleDelete(collectionId, name) {
     const confirmed = window.confirm(
       `Request deletion of "${name}"? It will disappear from your active collections. Files and stored chunks remain pending cleanup. Existing chats are retained.`,
     );
@@ -66,19 +64,19 @@ export default function CollectionsPage() {
   }
 
   return (
-    <Layout>
-      <div className="page-header">
-        <h2>Collections</h2>
+    <>
+      <PageHeader title="Research library">
         <button className="btn-primary btn-compact" onClick={() => setShowForm((v) => !v)}>
           {showForm ? "Cancel" : "+ New collection"}
         </button>
-      </div>
+      </PageHeader>
 
       {showForm && (
         <form className="inline-form" onSubmit={handleCreate}>
-          {createError && <div className="error-banner">{createError}</div>}
+          {createError && <ErrorState>{createError}</ErrorState>}
           <input
             type="text"
+            aria-label="Collection name"
             placeholder="e.g. College Notes, Resume, Research Papers"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
@@ -90,30 +88,21 @@ export default function CollectionsPage() {
         </form>
       )}
 
-      {loading && <p className="muted">Loading collections...</p>}
-      {error && <div className="error-banner">{error}</div>}
+      {loading && <LoadingState>Loading collections...</LoadingState>}
+      {error && <ErrorState>{error}</ErrorState>}
 
       {!loading && !error && collections.length === 0 && (
-        <p className="muted">
-          No collections yet. Create one to start uploading documents and chatting with them.
-        </p>
+        <EmptyState>No collections yet. Create one to start adding PDFs.</EmptyState>
       )}
 
       <div className="collection-grid">
         {collections.map((c) => (
-          <div
-            key={c.id}
-            className="collection-card"
-            onClick={() => navigate(`/collections/${c.id}`)}
-            onKeyDown={(e) => e.key === "Enter" && navigate(`/collections/${c.id}`)}
-            role="button"
-            tabIndex={0}
-          >
+          <article key={c.id} className="collection-card">
             <div className="collection-card-top">
-              <h3>{c.name}</h3>
+              <h3><Link className="collection-card-link" to={`/collections/${c.id}`}>{c.name}</Link></h3>
               <button
                 className="btn-icon-delete"
-                onClick={(e) => handleDelete(e, c.id, c.name)}
+                onClick={() => handleDelete(c.id, c.name)}
                 disabled={deletingId === c.id}
                 title="Delete collection"
                 aria-label={`Delete ${c.name}`}
@@ -124,9 +113,9 @@ export default function CollectionsPage() {
             <span className="mono muted-small">
               {new Date(c.created_at).toLocaleDateString()}
             </span>
-          </div>
+          </article>
         ))}
       </div>
-    </Layout>
+    </>
   );
 }

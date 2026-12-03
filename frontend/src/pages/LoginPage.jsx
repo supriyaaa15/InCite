@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import ThemeSelector from "../components/ThemeSelector";
+import { ErrorState } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 
 export default function LoginPage() {
@@ -38,9 +40,9 @@ export default function LoginPage() {
     <div className="auth-screen">
       <div className="auth-card">
         <h1 className="auth-brand">InCite</h1>
-        <p className="auth-tagline">Chat with your documents — every answer cited.</p>
+        <p className="auth-tagline">Your documents. Deeper understanding.</p>
 
-        {error && <div className="error-banner">{error}</div>}
+        {error && <ErrorState>{error}</ErrorState>}
 
         <form onSubmit={handleSubmit}>
           <div className="field">
@@ -94,6 +96,7 @@ export default function LoginPage() {
             </>
           )}
         </div>
+        <div className="auth-theme"><ThemeSelector /></div>
       </div>
     </div>
   );
