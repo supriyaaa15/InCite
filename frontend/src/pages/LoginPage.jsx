@@ -1,103 +1,182 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import ThemeSelector from "../components/ThemeSelector";
 import { ErrorState } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
+import "../styles/auth.css";
+
+function AuthBrand() {
+  return (
+    <aside className="auth-brand-panel" aria-label="About InCite">
+      <div className="auth-wordmark">
+        <span className="book-mark" aria-hidden="true" />
+        <span className="shell-wordmark">InCite</span>
+      </div>
+      <div className="auth-brand-content">
+        <p className="auth-headline">Your documents. <span>Deeper understanding.</span></p>
+        <p className="auth-description">
+          A workspace for research and learning. Bring your PDFs together, explore their ideas,
+          and see the passages used to answer your questions.
+        </p>
+        <ul className="auth-capabilities">
+          <li>Build a library of PDF collections</li>
+          <li>Ask questions and compare documents</li>
+          <li>Explore source excerpts and page references</li>
+        </ul>
+      </div>
+    </aside>
+  );
+}
 
 export default function LoginPage() {
-  const [mode, setMode] = useState("login"); // "login" | "register"
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [mode, setMode] = useState("login");
+  const [showPassword, setShowPassword] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-
+  const inFlight = useRef(false);
+  const heading = useRef(null);
   const { login, register } = useAuth();
   const navigate = useNavigate();
+  const isSignup = mode === "register";
+  const headingText = isSignup ? "Create your account." : "Welcome back.";
+  const submitText = isSignup ? "Create account" : "Log in";
+  const submittingText = isSignup ? "Creating account…" : "Logging in…";
 
   useEffect(() => {
-    document.title = "Log in · InCite";
-  }, []);
+    document.title = isSignup ? "Sign up · InCite" : "Log in · InCite";
+  }, [isSignup]);
 
-  async function handleSubmit(e) {
-    e.preventDefault();
+  function clearError(event) {
+    const { name } = event.currentTarget;
+    setFieldErrors((previous) => previous[name] ? { ...previous, [name]: undefined } : previous);
     setError(null);
+  }
+
+  function switchMode() {
+    if (inFlight.current) return;
+    setMode(isSignup ? "login" : "register");
+    setShowPassword(false);
+    setFieldErrors({});
+    setError(null);
+    heading.current.focus();
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (inFlight.current) return;
+
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const email = data.get("email").trim();
+    const password = data.get("password");
+    const errors = {};
+    if (!email) errors.email = "Enter your email address.";
+    else if (form.elements.email.validity.typeMismatch) errors.email = "Enter a valid email address.";
+
+    if (!password) errors.password = "Enter your password.";
+    else if (isSignup && password.length < 8) errors.password = "Use at least 8 characters.";
+
+    setFieldErrors(errors);
+    setError(null);
+    const firstInvalid = Object.keys(errors)[0];
+    if (firstInvalid) {
+      form.elements[firstInvalid].focus();
+      return;
+    }
+
+    inFlight.current = true;
     setSubmitting(true);
     try {
-      if (mode === "login") {
-        await login(email, password);
-      } else {
-        await register(email, password);
-      }
-      navigate("/");
-    } catch (err) {
-      setError(err.message);
+      if (isSignup) await register(email, password);
+      else await login(email, password);
+      navigate("/", { replace: true });
+    } catch (requestError) {
+      setError(requestError.message);
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="auth-screen">
-      <div className="auth-card">
-        <h1 className="auth-brand">InCite</h1>
-        <p className="auth-tagline">Your documents. Deeper understanding.</p>
+    <main className="auth-experience">
+      <AuthBrand />
+      <section className="auth-form-panel" aria-labelledby="auth-heading">
+        <div className="auth-appearance"><ThemeSelector /></div>
+        <div className="auth-form-content">
+          <header className="auth-form-header">
+            <h1 id="auth-heading" ref={heading} tabIndex={-1}>{headingText}</h1>
+            <p>{isSignup ? "Start building your research library." : "Log in to your research workspace."}</p>
+          </header>
 
-        {error && <ErrorState>{error}</ErrorState>}
+          {error && <ErrorState>{error}</ErrorState>}
+          <form className="auth-form" onSubmit={handleSubmit} noValidate aria-busy={submitting}>
+            <div className="auth-field">
+              <label htmlFor="email">Email address</label>
+              <input
+                id="email"
+                name="email"
+                type="email"
+                inputMode="email"
+                autoComplete={isSignup ? "email" : "username"}
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                readOnly={submitting}
+                aria-invalid={fieldErrors.email ? true : undefined}
+                aria-describedby={fieldErrors.email ? "email-error" : undefined}
+                onChange={clearError}
+              />
+              {fieldErrors.email && <p id="email-error" className="auth-field-error" role="alert">{fieldErrors.email}</p>}
+            </div>
 
-        <form onSubmit={handleSubmit}>
-          <div className="field">
-            <label htmlFor="email">Email</label>
-            <input
-              id="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoComplete="email"
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="password">Password</label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={8}
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-            />
-          </div>
-          <button className="btn-primary" type="submit" disabled={submitting}>
-            {submitting
-              ? mode === "login"
-                ? "Logging in..."
-                : "Creating account..."
-              : mode === "login"
-                ? "Log in"
-                : "Create account"}
-          </button>
-        </form>
+            <div className="auth-field" key={mode}>
+              <label htmlFor="password">Password</label>
+              <div className="auth-password-field">
+                <input
+                  id="password"
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={isSignup ? "new-password" : "current-password"}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  minLength={isSignup ? 8 : undefined}
+                  readOnly={submitting}
+                  aria-invalid={fieldErrors.password ? true : undefined}
+                  aria-describedby={fieldErrors.password ? "password-error" : isSignup ? "password-hint" : undefined}
+                  onChange={clearError}
+                />
+                <button
+                  className="auth-password-toggle"
+                  type="button"
+                  aria-controls="password"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  onClick={() => setShowPassword((visible) => !visible)}
+                >
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </div>
+              {fieldErrors.password ? (
+                <p id="password-error" className="auth-field-error" role="alert">{fieldErrors.password}</p>
+              ) : isSignup && <p id="password-hint" className="auth-field-hint">At least 8 characters.</p>}
+            </div>
 
-        <div className="auth-switch">
-          {mode === "login" ? (
-            <>
-              Don't have an account?{" "}
-              <button className="btn-link" onClick={() => setMode("register")}>
-                Sign up
-              </button>
-            </>
-          ) : (
-            <>
-              Already have an account?{" "}
-              <button className="btn-link" onClick={() => setMode("login")}>
-                Log in
-              </button>
-            </>
-          )}
+            <button className="btn-primary auth-submit" type="submit" disabled={submitting}>
+              {submitting ? submittingText : submitText}
+            </button>
+          </form>
+          <span className="auth-announcement" role="status">{submitting ? submittingText : ""}</span>
+
+          <p className="auth-mode-switch">
+            {isSignup ? "Already have an account?" : "New to InCite?"}{" "}
+            <button className="btn-link" type="button" onClick={switchMode} disabled={submitting}>
+              {isSignup ? "Log in" : "Sign up"}
+            </button>
+          </p>
         </div>
-        <div className="auth-theme"><ThemeSelector /></div>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }

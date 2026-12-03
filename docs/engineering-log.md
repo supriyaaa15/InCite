@@ -412,3 +412,23 @@ dismissal with focus restoration. The layout was checked at 320, 390, 768,
 900, and 1440 CSS pixels, and synthetic screenshots were saved locally.
 The light sidebar label measured 5.14:1 against its background. No packages
 were installed and no application server or persistent data was used.
+
+## Authentication experience
+
+Login and signup now share a split editorial layout on desktop and a compact
+single-column layout below 56 rem. The screens reuse the InCite brand,
+appearance selector, and semantic tokens. Native form controls preserve
+autofill hints. Inline validation, a keyboard-accessible password toggle,
+and a synchronous in-flight guard handle common form states.
+
+The fetch client now redirects on 401 only when the request sent a Bearer
+token. Invalid credentials remain visible on the login form. The registration
+and login API contracts, token storage, and expired-session behavior remain
+as before.
+
+Vite 5.4.21 built an isolated copy using Node 24.14.0 and npm 11.9.0. Headless
+Chrome passed mocked login and signup successes and failures, duplicate-submit
+checks for both modes, field validation, password toggle and keyboard order,
+expired-session redirect, theme persistence and system changes, and 320 px
+and 390 px layouts. Five screenshots used synthetic data. No backend files,
+dependencies, or persistent application data were changed.

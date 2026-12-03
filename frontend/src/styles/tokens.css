@@ -1,10 +1,15 @@
 :root {
   color-scheme: light;
 
-  --color-background: #f7f7f2;
+  --color-brand: #244d3b;
+  --color-brand-text: #f7f7f2;
+  --color-brand-muted: #cbdcca;
+  --color-brand-line: rgb(247 247 242 / 30%);
+
+  --color-background: var(--color-brand-text);
   --color-surface: #ffffff;
   --color-sidebar: #edf0e9;
-  --color-primary: #244d3b;
+  --color-primary: var(--color-brand);
   --color-accent: #47765b;
   --color-selected: #e0e9de;
   --color-border: #dde3d9;

@@ -23,8 +23,32 @@ Source Serif 4 is for headings and the wordmark, Inter for interface and body te
 
 Retain the existing inputs and document badge markup until their screen-specific redesign. Forms and controls can use token-backed CSS without a JavaScript wrapper. The header and login appearance control share the same theme selector.
 
+## Authentication
+
+Login and signup share one screen at `/login`. The desktop brand panel uses
+the forest-green palette, editorial headline, and three product capabilities.
+Below 56 rem it becomes compact branding above a single-column form. The
+illustration is CSS decoration. It carries no information and requires no
+image assets.
+
+Both forms use labeled native fields with email input hints and separate
+current-password and new-password autocomplete values. Submission reads the
+form directly so autofilled values are included. The password can be shown or
+hidden with a keyboard-accessible button. Validation describes the affected
+field and focuses the first invalid input. The form keeps one submission in
+flight and reports that state through its submit button and a live status.
+
+Login and registration errors stay on the form. A 401 only clears the session
+and redirects when the failing request sent a Bearer token. Registration still
+creates the account and then signs in using the existing API. The appearance
+control shares the application's light, dark, and system preference.
+
 ## Scope
 
-This phase establishes tokens, appearance preferences, and the responsive authenticated shell. It adapts the existing screens to that shell. The separate auth, library, document-management, and three-panel chat designs can build on it. Later source work should label excerpts as sources supplied to the answer and keep retrieval scores separate from answer accuracy.
+The design foundation establishes tokens, appearance preferences, and the
+responsive authenticated shell. The authentication phase redesigns login and
+signup. The library, document-management, and three-panel chat redesigns can
+build on the shell. Later source work should label excerpts as sources supplied
+to the answer and keep retrieval scores separate from answer accuracy.
 
 PDF delivery and reliable jumps to physical pages need an authenticated file endpoint and stable citation-to-document IDs. Persisted renaming, true streaming, and server-wide search also need API work. The shell keeps the existing React, Vite, React Router, React Markdown, and CSS stack.
