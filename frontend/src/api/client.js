@@ -69,14 +69,15 @@ export const api = {
   deleteDocument: (token, documentId, signal) =>
     request(`/documents/${documentId}`, { method: "DELETE", token, signal }),
 
-  sendMessage: (token, collectionId, message, sessionId) =>
+  sendMessage: (token, collectionId, message, sessionId, signal) =>
     request(`/collections/${collectionId}/chat`, {
       method: "POST",
       body: { message, session_id: sessionId },
       token,
+      signal,
     }),
-  listSessions: (token) => request("/sessions", { token }),
-  getSessionMessages: (token, sessionId) => request(`/sessions/${sessionId}/messages`, { token }),
-  deleteSession: (token, sessionId) =>
-    request(`/sessions/${sessionId}`, { method: "DELETE", token }),
+  listSessions: (token, signal) => request("/sessions", { token, signal }),
+  getSessionMessages: (token, sessionId, signal) => request(`/sessions/${sessionId}/messages`, { token, signal }),
+  deleteSession: (token, sessionId, signal) =>
+    request(`/sessions/${sessionId}`, { method: "DELETE", token, signal }),
 };

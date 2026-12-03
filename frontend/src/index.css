@@ -193,144 +193,6 @@ button {
   border-color: var(--citation);
 }
 
-/* Chat */
-.chat-layout {
-  display: flex;
-  gap: 24px;
-  height: calc(100dvh - 13rem);
-  min-height: 400px;
-}
-
-.chat-sidebar {
-  width: 220px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  border-right: 1px solid var(--line);
-  padding-right: 16px;
-  overflow-y: auto;
-}
-
-.chat-new-btn {
-  width: 100%;
-}
-
-.session-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.session-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  border-radius: 6px;
-  padding: 9px 6px 9px 10px;
-  font-size: 0.85rem;
-  font-family: var(--font-body);
-  color: var(--ink-soft);
-  cursor: pointer;
-}
-
-.session-item-title {
-  flex: 1;
-  min-width: 0;
-  min-height: 2rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.session-item:hover {
-  background: var(--paper-raised);
-}
-
-.session-item-active {
-  background: var(--citation-soft);
-  color: var(--citation);
-  font-weight: 500;
-}
-
-.chat-window {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.chat-messages {
-  flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding-bottom: 16px;
-}
-
-.chat-message {
-  max-width: min(100%, var(--reading-measure));
-  overflow-wrap: anywhere;
-}
-
-.chat-message-user {
-  align-self: flex-end;
-  background: var(--citation-soft);
-  border-radius: 12px 12px 2px 12px;
-  padding: 10px 16px;
-}
-
-.chat-message-assistant {
-  align-self: flex-start;
-  background: var(--paper-raised);
-  border: 1px solid var(--line);
-  border-radius: 12px 12px 12px 2px;
-  padding: 14px 18px;
-}
-
-.chat-message-content {
-  margin: 0;
-  line-height: 1.55;
-  white-space: pre-wrap;
-}
-
-.confidence-badge {
-  display: inline-block;
-  font-size: 0.78rem;
-  font-weight: 500;
-  padding: 4px 10px;
-  border-radius: 999px;
-  margin-bottom: 10px;
-}
-
-.confidence-none {
-  background: var(--error-soft);
-  color: var(--error);
-}
-
-.confidence-low {
-  background: var(--color-warning-surface);
-  color: var(--color-warning);
-}
-
-.confidence-medium {
-  background: var(--color-info-surface);
-  color: var(--color-info);
-}
-
-.confidence-error {
-  background: var(--error-soft);
-  color: var(--error);
-}
-
 .markdown-body {
   white-space: normal; /* Markdown handles its own line breaks — don't preserve raw whitespace */
 }
@@ -370,48 +232,6 @@ button {
   font-size: 0.8rem;
   font-style: italic;
   color: var(--ink-soft);
-}
-
-.chat-thinking {
-  color: var(--ink-soft);
-  font-size: 0.9rem;
-  font-style: italic;
-}
-
-.citation-list {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.citation-chip {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--citation);
-  border-radius: 6px;
-  padding: 8px 12px;
-}
-
-.citation-chip-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-1);
-}
-
-.citation-doc {
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: var(--citation);
-}
-
-.citation-excerpt {
-  margin: 0;
-  font-size: 0.82rem;
-  color: var(--ink-soft);
-  line-height: 1.4;
 }
 
 /* Follow-up question suggestions */
@@ -584,29 +404,6 @@ button {
 }
 
 
-.chat-input-row {
-  display: flex;
-  gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-
-.chat-input-row input {
-  flex: 1;
-  min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--color-control-border);
-  border-radius: 8px;
-  font-family: var(--font-body);
-  font-size: 0.95rem;
-  background: var(--paper-raised);
-  color: var(--ink);
-}
-
-.chat-input-row input:focus {
-  border-color: var(--citation);
-}
-
 /* Shared controls and status views */
 .ui-button {
   display: inline-flex;
@@ -669,32 +466,6 @@ button {
 .markdown-body pre code {
   padding: 0;
   background: none;
-}
-
-@media (width < 72rem) {
-  .chat-layout {
-    flex-direction: column;
-    height: auto;
-    gap: var(--space-4);
-  }
-
-  .chat-sidebar {
-    width: 100%;
-    max-height: 12rem;
-    padding: 0 0 var(--space-3);
-    border-inline-end: 0;
-    border-block-end: var(--border-width) solid var(--color-border);
-  }
-
-  .chat-new-btn {
-    align-self: flex-start;
-    width: auto;
-  }
-
-  .chat-window {
-    height: max(22rem, 60svh);
-  }
-
 }
 
 @media (prefers-reduced-motion: reduce) {

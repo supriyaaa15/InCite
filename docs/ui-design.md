@@ -15,7 +15,7 @@ InCite is an AI research workspace for organizing PDFs, asking questions, and re
 
 Source Serif 4 is for headings and the wordmark, Inter for interface and body text, and IBM Plex Mono for technical metadata. Local fallback fonts preserve readability when hosted fonts are unavailable. Use the spacing scale derived from 4 px increments, the control radius for fields and buttons, and the panel radius for cards. The shell uses a fluid gutter with 17 rem expanded and 4.75 rem compact desktop navigation. Keep answer prose near the reading-width token and let the workspace around it use the screen.
 
-[Layout](../frontend/src/components/Layout.jsx) owns navigation, account controls, and the content outlet. Existing protected URLs share one mounted shell. The library is the destination in the sidebar, and breadcrumbs preserve access to the current collection's documents from chat. Below 56 rem, a native modal dialog replaces the desktop sidebar. The existing chat keeps its conversation and history controls and stacks them on narrower screens.
+[Layout](../frontend/src/components/Layout.jsx) owns the protected shell and content outlet. Outside chat, the library sidebar becomes a native dialog below 56 rem. The chat route uses the full viewport and replaces that sidebar with its own research navigation, which keeps access to the library, collection documents, theme, and account controls.
 
 ## Components and accessibility
 
@@ -99,14 +99,47 @@ are kept. A successful 202 response hides the row and reports pending cleanup.
 An API failure leaves the row visible and the dialog open for retry or
 cancellation.
 
+## Research workspace
+
+The existing chat route shows research navigation, the conversation, and
+sources side by side from 72 rem. The desktop side panels can be collapsed
+independently. On narrower screens, navigation and sources open as native
+modal drawers with Escape dismissal and focus restoration. The transcript
+scrolls independently from the composer. The narrow layout responds to
+visual viewport resize events where the browser supports them.
+
+Navigation shows the current collection's chats and the ready count from
+the document API. It refreshes document statuses while a PDF is processing.
+With no ready PDFs, the workspace links to document management and keeps
+stored conversations available. New messages and follow-ups share one send
+path. A failed network request restores the draft for review and never
+resends it automatically.
+
+Each reply's source button selects that reply's citation array. A successful
+live response becomes the selected reply. Loading a saved conversation
+initially shows its latest reply with stored citations when available. A
+failed new generation selects its own no-sources state. Earlier replies and
+their stored sources remain selectable. Source numbers identify cards within
+the selected reply. The filename is the primary label, with the physical PDF
+page below it and the excerpt inside the disclosure. Long names show two lines
+when collapsed and remain available to assistive technology, in the hover
+tooltip, and when the disclosure is focused by keyboard or expanded. Cards
+show retrieved passages. They do not verify support for individual claims.
+
+Assistant replies use a quiet divider and readable Markdown typography.
+User messages retain their bubbles. The workspace styles headings and lists,
+and puts wide code blocks and standard standalone pipe tables in locally
+scrollable regions. The composer combines the textarea with a labeled arrow
+button and shows when an answer is being prepared. Enter sends a message and
+Shift+Enter starts a new line.
+
 ## Scope
 
 The design foundation establishes tokens, appearance preferences, and the
 responsive authenticated shell. The authentication phase redesigns login and
 signup. The library phase redesigns the collection dashboard and adds sidebar
 shortcuts. The collection detail phase redesigns PDF upload and document
-management. The three-panel chat redesign remains a separate phase.
-Later source work should label excerpts as sources supplied to
-the answer and keep retrieval scores separate from answer accuracy.
+management. The workspace phase introduces the three panels and retains the
+existing answer, comparison, recommendation, and citation response contracts.
 
 PDF delivery and reliable jumps to physical pages need an authenticated file endpoint and stable citation-to-document IDs. Persisted renaming, true streaming, and server-wide search also need API work. The shell keeps the existing React, Vite, React Router, React Markdown, and CSS stack.

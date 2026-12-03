@@ -496,3 +496,52 @@ The production build and mocked browser suite passed again. The checks covered
 the filename clamp and status/action separation at 320, 390, 768, and 1440 px,
 tooltip dismissal, the full accessible filename, and the empty collection's
 workspace link. The browser environment used synthetic data.
+
+## Three-panel research workspace
+
+The chat route uses the full viewport within the protected layout. Its own
+navigation replaces the regular collection sidebar. It keeps the library,
+document management, account controls, and theme within reach. Desktop side
+panels collapse independently. Below 72 rem, native modal drawers leave the
+conversation and composer in view until needed. The document list refreshes
+while processing is active. With no ready PDFs, chat history remains readable
+and the composer points to document management.
+
+Chat sends, including follow-up suggestions, share a single submission path.
+Switching conversations cancels stale history requests. The workspace shows
+Markdown, comparison sections, recommendations, and stored citation arrays
+through the existing API. Sources are selected per assistant reply and show
+the reported filename, physical page, and excerpt. New responses marked as
+provider failures supply no new source cards. Historical messages lack the live
+provider status, so the UI preserves their stored citation arrays. Retrieval
+scores are omitted. An interrupted network send restores the draft without
+replaying it automatically.
+
+The isolated Vite production build and the localhost mocked Chrome suite
+passed. The browser suite covered new and saved chats, rapid history
+switching, duplicate submissions, source association across replies,
+provider and network failures, document readiness, Markdown and follow-ups,
+panel tools, Escape, focus restoration, and light, dark, and system themes.
+Layouts were verified at 320, 390, 768, and 1440 px. Six synthetic screenshots
+were captured. The run did not exercise live Groq, persistent user data,
+native handset keyboards, or screen readers.
+
+
+The visual refinement uses numbered source disclosures with filenames limited
+to two lines when collapsed. The full name is available through assistive
+technology, native hover text, keyboard focus, and expanded cards. Physical
+page labels stay with their excerpts. A new provider failure selects its own
+no-sources state, while earlier source-bearing replies remain selectable.
+
+Assistant replies now use a divider instead of a card, and user messages keep
+their bubbles. Standard standalone Markdown pipe tables use the existing
+renderer with a small workspace-only parser. Wider tables and fenced code
+scroll inside the reply. A unified composer uses a labeled send arrow and a
+pending indicator while retaining the existing send guard.
+
+The isolated production build and mocked Chrome checks verified the refinements
+at 320, 390, 768, and 1440 px. The checks covered long source names, keyboard
+focus, disclosures, Markdown and containment, pending sends, source selection
+after provider failure, themes, and responsive drawers. The checks used
+synthetic API responses and browser emulation. Native handset keyboards and
+screen-reader interaction were outside the test scope.

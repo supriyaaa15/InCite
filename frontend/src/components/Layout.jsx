@@ -92,6 +92,17 @@ export default function Layout() {
     drawer.current.close();
   }
 
+  if (workspace) {
+    return (
+      <>
+        <a className="skip-link" href="#research-conversation">Skip to conversation</a>
+        <main id="workspace-main" className="research-shell-main" tabIndex={-1}>
+          <Outlet context={library} />
+        </main>
+      </>
+    );
+  }
+
   return (
     <div className="workspace-shell" data-sidebar={compact ? "compact" : "expanded"}>
       <a className="skip-link" href="#workspace-main">Skip to content</a>
@@ -126,13 +137,7 @@ export default function Layout() {
               <>
                 <Link to="/">Research library</Link>
                 <span aria-hidden="true">/</span>
-                {workspace ? (
-                  <>
-                    <Link to={`/collections/${workspace.params.collectionId}`}>Documents</Link>
-                    <span aria-hidden="true">/</span>
-                    <span aria-current="page">Chat</span>
-                  </>
-                ) : <span aria-current="page">Documents</span>}
+                <span aria-current="page">Documents</span>
               </>
             )}
           </nav>

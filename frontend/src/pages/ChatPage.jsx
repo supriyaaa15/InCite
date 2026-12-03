@@ -1,363 +1,230 @@
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
-import ReactMarkdown from "react-markdown";
-import { api } from "../api/client";
+import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { PageHeader } from "../components/ui";
+import useWorkspaceChat from "../hooks/useWorkspaceChat";
+import { ResearchNavigation, ResearchSources, WorkspacePanel } from "../components/ResearchWorkspacePanels";
+import WorkspaceMessage from "../components/WorkspaceMessage";
+import { Button, ErrorState, LoadingState } from "../components/ui";
+import "../styles/research-workspace.css";
 
-export default function ChatPage() {
-  const { collectionId } = useParams();
-  const { token } = useAuth();
+const DESKTOP_QUERY = "(min-width: 72rem)";
+const STARTER_QUESTIONS = [
+  "What are the main ideas in this collection?",
+  "Which methods or approaches do the documents describe?",
+  "What limitations do the authors mention?",
+];
 
-  const [collection, setCollection] = useState(null);
-  const [sessions, setSessions] = useState([]);
-  const [messages, setMessages] = useState([]); // [{role, content, citations?, reasoning?}]
-  const [sessionId, setSessionId] = useState(null);
-  const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState(null);
+function EmptyConversation({ documents, readyCount, canSend, onSend }) {
+  if (!documents) {
+    return <div className="research-empty">
+      <h2>Start with your documents</h2>
+      <p>Once the document list is available, you can ask about ready PDFs.</p>
+    </div>;
+  }
 
-  const bottomRef = useRef(null);
+  return (
+    <div className="research-empty">
+      <div className="research-empty-mark" aria-hidden="true"><span className="book-mark" /></div>
+      <h2>{readyCount ? "What are you researching?" : "Start with a ready PDF"}</h2>
+      <p>{readyCount
+        ? "Ask a question about your documents and explore the passages that accompany the answer."
+        : "Upload a PDF or wait for processing to finish. Existing chats are available in navigation."}</p>
+      {readyCount > 0 && (
+        <ul className="research-starters" aria-label="Starter questions">
+          {STARTER_QUESTIONS.map((question) => (
+            <li key={question}><Button onClick={() => onSend(question)} disabled={!canSend}>{question}</Button></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ResearchWorkspace({ collectionId, token }) {
+  const chat = useWorkspaceChat(token, collectionId);
+  const { collection, collectionError, documents, documentError, readyCount, sessionId,
+    sessions, messages, historyLoading, historyError, activity, sourceIndex, setSourceIndex,
+    draft, setDraft, canSend, messageError, send } = chat;
+  const [desktop, setDesktop] = useState(() => window.matchMedia(DESKTOP_QUERY).matches);
+  const [showNavigation, setShowNavigation] = useState(true);
+  const [showSources, setShowSources] = useState(true);
+  const [drawer, setDrawer] = useState(null);
+  const drawerTrigger = useRef(null);
+  const conversation = useRef(null);
+  const workspace = useRef(null);
+
+  useEffect(() => {
+    const media = window.matchMedia(DESKTOP_QUERY);
+    function update(event) {
+      setDrawer(null);
+      setDesktop(event.matches);
+    }
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport || desktop) return;
+    const element = workspace.current;
+    function resize() {
+      if (viewport.scale === 1 && viewport.height < window.innerHeight - 1) {
+        element.style.setProperty("--research-height", `${viewport.height}px`);
+      } else {
+        element.style.removeProperty("--research-height");
+      }
+    }
+    resize();
+    viewport.addEventListener("resize", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      element.style.removeProperty("--research-height");
+    };
+  }, [desktop]);
 
   useEffect(() => {
     document.title = collection ? `Chat · ${collection.name} · InCite` : "InCite";
   }, [collection]);
 
   useEffect(() => {
-    api.getCollection(token, collectionId).then(setCollection).catch(() => {});
+    const log = conversation.current;
+    log.scrollTo({
+      top: log.scrollHeight,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }, [messages, activity]);
 
-    // GET /sessions returns every session across all of the user's
-    // collections — filter down to just this collection's history.
-    api
-      .listSessions(token)
-      .then((all) => setSessions(all.filter((s) => s.collection_id === collectionId)))
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, collectionId]);
-
-  useEffect(() => {
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    bottomRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
-  }, [messages]);
-
-  async function loadSession(session) {
-    if (sending) return; // switching sessions mid-request would let the
-    // pending response land in the wrong conversation once it resolves
-    setError(null);
-    setSessionId(session.id);
-    try {
-      const msgs = await api.getSessionMessages(token, session.id);
-      // Note: reasoning isn't persisted server-side (only returned live at
-      // generation time), so resumed history shows content + citations,
-      // but no reasoning line — expected, not a bug.
-      setMessages(
-        msgs.map((m) => ({
-          role: m.role,
-          content: m.content,
-          citations: m.citations,
-          recommendedDocuments: m.recommended_documents ?? [],
-          comparisonSections: m.comparison_sections ?? [],
-        }))
-      );
-    } catch (err) {
-      setError(err.message);
-    }
+  function openDrawer(side, trigger) {
+    drawerTrigger.current = trigger;
+    setDrawer(side);
   }
 
-  function startNewChat() {
-    if (sending) return; // same reasoning as loadSession above
-    setSessionId(null);
-    setMessages([]);
-    setError(null);
+  function closeDrawer() {
+    setDrawer(null);
+    if (drawerTrigger.current?.isConnected) drawerTrigger.current.focus();
+    drawerTrigger.current = null;
   }
 
-  async function handleDeleteSession(id) {
-    if (sending) return;
-
-    const confirmed = window.confirm("Delete this chat? This can't be undone.");
-    if (!confirmed) return;
-
-    try {
-      await api.deleteSession(token, id);
-      setSessions((prev) => prev.filter((s) => s.id !== id));
-      // If the deleted session was the one currently open, fall back to a
-      // blank new-chat state rather than leaving a transcript on screen
-      // for a session that no longer exists.
-      if (id === sessionId) {
-        setSessionId(null);
-        setMessages([]);
-      }
-    } catch (err) {
-      setError(err.message);
-    }
+  function selectSources(index, event) {
+    setSourceIndex(index);
+    if (desktop) setShowSources(true);
+    else openDrawer("sources", event.currentTarget);
   }
 
-  async function handleSubmit(e) {
-    e.preventDefault();
-    const text = input.trim();
-    if (!text || sending) return;
-
-    const wasNewSession = sessionId === null;
-
-    setError(null);
-    setInput("");
-    // Optimistic: show the user's message immediately, don't wait on the
-    // round trip — the assistant's reply gets appended once it arrives.
-    setMessages((prev) => [...prev, { role: "user", content: text }]);
-    setSending(true);
-
-    try {
-      const res = await api.sendMessage(token, collectionId, text, sessionId);
-      setSessionId(res.session_id);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: res.message,
-          reasoning: res.reasoning,
-          citations: res.citations,
-          confidence: res.confidence,
-          followUpQuestions: res.follow_up_questions ?? [],
-          recommendedDocuments: res.recommended_documents ?? [],
-          comparisonSections: res.comparison_sections ?? [],
-        },
-      ]);
-
-      // First message of a brand-new session — add it to the sidebar
-      // immediately instead of waiting on a refetch.
-      if (wasNewSession) {
-        setSessions((prev) => [
-          { id: res.session_id, collection_id: collectionId, title: text.slice(0, 60), created_at: new Date().toISOString() },
-          ...prev,
-        ]);
-      }
-    } catch (err) {
-      setError(err.message);
-      // Roll back the optimistic user message — it was never actually
-      // answered, so leaving it in place would misrepresent the history.
-      setMessages((prev) => prev.slice(0, -1));
-    } finally {
-      setSending(false);
-    }
-  }
-
-  // Clicking a suggestion chip behaves exactly like the user typing the
-  // question and pressing Send — sets input, then immediately submits.
-  async function handleSuggestionClick(question) {
-    if (sending) return;
-    setInput(question);
-    // We need the input value in handleSubmit, but setInput is async.
-    // Simulate the submit directly with the question text.
-    const text = question.trim();
-    if (!text) return;
-
-    const wasNewSession = sessionId === null;
-    setError(null);
-    setInput("");
-    setMessages((prev) => [...prev, { role: "user", content: text }]);
-    setSending(true);
-
-    try {
-      const res = await api.sendMessage(token, collectionId, text, sessionId);
-      setSessionId(res.session_id);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: res.message,
-          reasoning: res.reasoning,
-          citations: res.citations,
-          confidence: res.confidence,
-          followUpQuestions: res.follow_up_questions ?? [],
-          recommendedDocuments: res.recommended_documents ?? [],
-          comparisonSections: res.comparison_sections ?? [],
-        },
-      ]);
-      if (wasNewSession) {
-        setSessions((prev) => [
-          { id: res.session_id, collection_id: collectionId, title: text.slice(0, 60), created_at: new Date().toISOString() },
-          ...prev,
-        ]);
-      }
-    } catch (err) {
-      setError(err.message);
-      setMessages((prev) => prev.slice(0, -1));
-    } finally {
-      setSending(false);
-    }
-  }
+  const navigationOpen = desktop ? showNavigation : drawer === "navigation";
+  const sourcesOpen = desktop ? showSources : drawer === "sources";
+  const chatTitle = sessions?.find((session) => session.id === sessionId)?.title
+    || (sessionId ? "Untitled chat" : "New chat");
+  const sourceReply = messages[sourceIndex];
+  const sourceReplyNumber = messages.slice(0, sourceIndex + 1).filter((message) => message.role === "assistant").length;
+  let replies = 0;
 
   return (
-    <>
-      <PageHeader title={collection?.name ?? "Loading..."} />
+    <div ref={workspace} className="research-workspace" data-desktop={desktop}
+      data-navigation={desktop && navigationOpen} data-sources={desktop && sourcesOpen}>
+      <WorkspacePanel desktop={desktop} open={navigationOpen} onClose={closeDrawer}
+        id="research-navigation" side="navigation" title="Research navigation">
+        <ResearchNavigation collectionId={collectionId} chat={chat} onNewChat={() => {
+          if (chat.startNew() && !desktop) setDrawer(null);
+        }} onOpenChat={(id) => {
+          void chat.openSession(id);
+          if (!desktop) setDrawer(null);
+        }} />
+      </WorkspacePanel>
 
-      <div className="chat-layout">
-        <aside className="chat-sidebar">
-          <button
-            className="btn-secondary btn-compact chat-new-btn"
-            onClick={startNewChat}
-            disabled={sending}
-          >
-            + New chat
-          </button>
-          {sessions.length === 0 && <p className="muted-small">No previous chats yet.</p>}
-          <div className="session-list">
-            {sessions.map((s) => (
-              <div
-                key={s.id}
-                className={`session-item ${s.id === sessionId ? "session-item-active" : ""}`}
-              >
-                <button
-                  className="session-item-title"
-                  type="button"
-                  disabled={sending}
-                  aria-current={s.id === sessionId ? "true" : undefined}
-                  onClick={() => loadSession(s)}
-                >
-                  {s.title || "Untitled chat"}
-                </button>
-                <button
-                  className="btn-icon-delete btn-icon-delete-sm"
-                  onClick={() => handleDeleteSession(s.id)}
-                  title="Delete chat"
-                  aria-label={`Delete chat: ${s.title || "Untitled chat"}`}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
+      <section id="research-conversation" className="research-conversation"
+        aria-labelledby="research-conversation-title" tabIndex={-1}>
+        <header className="research-conversation-header">
+          <Button className="research-panel-toggle" aria-expanded={navigationOpen} aria-controls="research-navigation"
+            aria-haspopup={desktop ? undefined : "dialog"}
+            aria-label={desktop && navigationOpen ? "Collapse research navigation" : "Open research navigation"}
+            onClick={(event) => desktop ? setShowNavigation((current) => !current) : openDrawer("navigation", event.currentTarget)}>
+            <span className="sidebar-toggle-icon" aria-hidden="true" />
+            <span>Navigation</span>
+          </Button>
+          <div className="research-conversation-heading">
+            <p>{collection?.name ?? "Research workspace"}</p>
+            <h1 id="research-conversation-title">{chatTitle}</h1>
           </div>
-        </aside>
+          <Button className="research-panel-toggle" aria-expanded={sourcesOpen} aria-controls="research-sources"
+            aria-haspopup={desktop ? undefined : "dialog"}
+            aria-label={desktop && sourcesOpen ? "Collapse sources" : "Open sources"}
+            onClick={(event) => desktop ? setShowSources((current) => !current) : openDrawer("sources", event.currentTarget)}>
+            Sources
+          </Button>
+        </header>
 
-        <div className="chat-window">
-          <div className="chat-messages">
-            {messages.length === 0 && (
-              <p className="muted">
-                Ask a question about the documents in this collection to get started.
-              </p>
+        <div className="research-conversation-scroll" ref={conversation}>
+          <div className="research-thread" role="log" aria-label="Conversation messages">
+            {collectionError ? <ErrorState>Could not open this collection. {collectionError}</ErrorState>
+              : !collection ? <LoadingState>Loading workspace…</LoadingState> : null}
+            {historyLoading && <LoadingState>Loading conversation…</LoadingState>}
+            {historyError && (
+              <div className="research-history-error">
+                <ErrorState>Could not load this conversation. {historyError}</ErrorState>
+                <Button onClick={() => chat.openSession(sessionId)}>Retry conversation</Button>
+              </div>
             )}
-
-            {messages.map((m, i) => (
-              <div key={i} className={`chat-message chat-message-${m.role}`}>
-                {m.confidence && m.confidence !== "high" && (
-                  <div className={`confidence-badge confidence-${m.confidence}`}>
-                    {m.confidence === "none" && "⚠ Not found in your documents"}
-                    {m.confidence === "low" && "⚠ Low confidence — sources are only loosely related"}
-                    {m.confidence === "medium" && "ℹ Medium confidence"}
-                    {m.confidence === "error" && "⚠ AI service temporarily unavailable"}
-                  </div>
-                )}
-
-                {m.role === "assistant" ? (
-                  <div className="chat-message-content markdown-body">
-                    <ReactMarkdown>{m.content}</ReactMarkdown>
-                  </div>
-                ) : (
-                  <p className="chat-message-content">{m.content}</p>
-                )}
-
-                {m.reasoning && <p className="chat-reasoning">{m.reasoning}</p>}
-
-                {m.citations && m.citations.length > 0 && (
-                  <div className="citation-list">
-                    {m.citations.map((c, ci) => (
-                      <div key={ci} className="citation-chip">
-                        <div className="citation-chip-header">
-                          <span className="citation-doc">{c.document_name}</span>
-                          <span className="mono muted-small">p.{c.page_number}</span>
-                          <span className="mono muted-small">{c.score.toFixed(2)}</span>
-                        </div>
-                        <p className="citation-excerpt">{c.excerpt}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Recommendation cards — only for RECOMMEND responses */}
-                {m.role === "assistant" &&
-                  m.recommendedDocuments &&
-                  m.recommendedDocuments.length > 0 && (
-                    <div className="recommendations-section">
-                      <span className="recommendations-label">Document Recommendations</span>
-                      <div className="recommendation-cards">
-                        {m.recommendedDocuments.map((doc, di) => (
-                          <div key={di} className="recommendation-card">
-                            <div className="recommendation-card-header">
-                              <span className="recommendation-rank">#{doc.rank}</span>
-                              <span className="recommendation-doc-name">{doc.document_name}</span>
-                            </div>
-                            <div className="recommendation-label">{doc.suitability_label}</div>
-                            <p className="recommendation-reason">{doc.reason}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                {/* Comparison sections — only for COMPARE responses */}
-                {m.role === "assistant" &&
-                  m.comparisonSections &&
-                  m.comparisonSections.length > 0 && (
-                    <div className="comparison-section">
-                      <span className="comparison-label">Comparison</span>
-                      {m.comparisonSections.map((section, si) => (
-                        <div key={si} className="comparison-block">
-                          <div className="comparison-block-title">{section.title}</div>
-                          <div className="comparison-block-content markdown-body">
-                            <ReactMarkdown>{section.content}</ReactMarkdown>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                {/* Follow-up suggestion chips — only for assistant messages,
-                    only when not loading, only when the API returned questions */}
-                {m.role === "assistant" &&
-                  !sending &&
-                  m.followUpQuestions &&
-                  m.followUpQuestions.length > 0 && (
-                    <div className="suggestions-section">
-                      <span className="suggestions-label">Suggested questions</span>
-                      <div className="suggestions-chips">
-                        {m.followUpQuestions.map((q, qi) => (
-                          <button
-                            key={qi}
-                            className="suggestion-chip"
-                            onClick={() => handleSuggestionClick(q)}
-                            disabled={sending}
-                            title={q}
-                          >
-                            {q}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-              </div>
+            {collection && !historyLoading && !historyError && messages.length === 0 && (
+              <EmptyConversation documents={documents} readyCount={readyCount} canSend={canSend} onSend={send} />
+            )}
+            {messages.map((message, index) => (
+              <WorkspaceMessage key={message.id ?? index} message={message}
+                replyNumber={message.role === "assistant" ? ++replies : undefined}
+                selected={sourceIndex === index}
+                onShowSources={(event) => selectSources(index, event)}
+                onSend={send} canSend={canSend}
+              />
             ))}
-
-            {sending && <p className="chat-thinking">Thinking...</p>}
-            <div ref={bottomRef} />
+            {activity === "sending" && <LoadingState>Preparing an answer…</LoadingState>}
           </div>
-
-          {error && <div className="error-banner">{error}</div>}
-
-          <form className="chat-input-row" onSubmit={handleSubmit}>
-            <input
-              type="text"
-              aria-label="Question for this collection"
-              placeholder="Ask a question about this collection..."
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={sending}
-            />
-            <button className="btn-primary btn-compact" type="submit" disabled={sending || !input.trim()}>
-              Send
-            </button>
-          </form>
         </div>
-      </div>
-    </>
+
+        <footer className="research-composer">
+          {messageError && <ErrorState>{messageError}</ErrorState>}
+          {collection && documentError ? (
+            <p className="research-composer-note">Document status could not be refreshed. <Button onClick={chat.retryDocuments}>Retry</Button></p>
+          ) : collection && documents && readyCount === 0 && (
+            <p className="research-composer-note">A ready PDF is needed to send a message. <Link to={`/collections/${collectionId}`}>Manage documents</Link></p>
+          )}
+          <form className="research-composer-form" aria-busy={activity === "sending"} onSubmit={(event) => {
+            event.preventDefault();
+            void send(draft.trim());
+          }}>
+            <textarea rows={2} aria-label="Question for this collection"
+              placeholder="Ask about this collection…" value={draft} disabled={!canSend}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void send(draft.trim());
+                }
+              }}
+            />
+            <Button className="library-primary research-send" type="submit"
+              aria-label={activity === "sending" ? "Sending message" : "Send message"}
+              title={activity === "sending" ? "Sending message" : "Send message"} disabled={!canSend || !draft.trim()}>
+              {activity === "sending" ? <span className="research-send-progress" aria-hidden="true">…</span> : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                  strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 19V5m-6 6 6-6 6 6" />
+                </svg>
+              )}
+            </Button>
+          </form>
+        </footer>
+      </section>
+
+      <WorkspacePanel desktop={desktop} open={sourcesOpen} onClose={closeDrawer}
+        id="research-sources" side="sources" title="Sources">
+        <ResearchSources key={sourceIndex} reply={sourceReply} replyNumber={sourceReplyNumber} />
+      </WorkspacePanel>
+    </div>
   );
+}
+
+export default function ChatPage() {
+  const { collectionId } = useParams();
+  const { token } = useAuth();
+  return <ResearchWorkspace key={collectionId} collectionId={collectionId} token={token} />;
 }

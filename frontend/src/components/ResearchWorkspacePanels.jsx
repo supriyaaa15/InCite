@@ -1,0 +1,160 @@
+import { useEffect, useRef } from "react";
+import { Link } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import ThemeSelector from "./ThemeSelector";
+import { Button, ErrorState, IconButton, LoadingState } from "./ui";
+
+export function WorkspacePanel({ desktop, open, onClose, id, title, side, children }) {
+  const dialog = useRef(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) element.showModal();
+    if (!open && element.open) element.close();
+  }, [open, desktop]);
+
+  if (desktop) {
+    return <aside id={id} className={`research-panel research-panel--${side}`} aria-label={title}
+      hidden={!open}>{children}</aside>;
+  }
+
+  return (
+    <dialog ref={dialog} id={id} className={`research-drawer research-drawer--${side}`}
+      aria-label={title} onClose={onClose}>
+      <div className="research-drawer-header">
+        <strong>{title}</strong>
+        <IconButton label={`Close ${title.toLowerCase()}`} onClick={() => dialog.current.close()}>×</IconButton>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+export function ResearchNavigation({ collectionId, chat, onNewChat, onOpenChat }) {
+  const { user, logout } = useAuth();
+  const { collection, documents, documentError, retryDocuments, readyCount, sessions,
+    sessionId, sessionError, retrySessions, historyLoading, activity, deleteSession } = chat;
+  return (
+    <div className="research-nav">
+      <Link to="/" className="shell-brand" aria-label="InCite research library">
+        <span className="book-mark" aria-hidden="true" />
+        <span className="shell-wordmark">InCite</span>
+      </Link>
+
+      <nav className="research-route-links" aria-label="Research destinations">
+        <Link to="/">‹ Research library</Link>
+      </nav>
+
+      <div className="research-collection">
+        <h2>{collection?.name ?? "Collection"}</h2>
+        {documents && <p>{readyCount} {readyCount === 1 ? "document" : "documents"} ready</p>}
+      </div>
+
+      <section className="research-sidebar-section" aria-labelledby="research-history-heading">
+        <div className="research-section-heading">
+          <h3 id="research-history-heading">Chats</h3>
+          <Button className="library-primary" onClick={onNewChat} disabled={Boolean(activity)}>New chat</Button>
+        </div>
+        {sessionError && (
+          <div className="research-panel-error">
+            <ErrorState>Could not load chat history.</ErrorState>
+            <Button onClick={retrySessions}>Retry chats</Button>
+          </div>
+        )}
+        {!sessions && !sessionError && <LoadingState>Loading chats…</LoadingState>}
+        {sessions?.length === 0 && !sessionError && <p className="research-muted">No previous chats.</p>}
+        {sessions?.length > 0 && (
+          <ul className="research-session-list">
+            {sessions.map((session) => {
+              const title = session.title || "Untitled chat";
+              return (
+                <li key={session.id} className={session.id === sessionId ? "research-session-active" : undefined}>
+                  <button type="button" className="research-session-title" title={title}
+                    disabled={Boolean(activity)} aria-current={session.id === sessionId ? "true" : undefined}
+                    onClick={() => onOpenChat(session.id)}
+                  >{title}</button>
+                  <IconButton label={`Delete chat: ${title}`} disabled={Boolean(activity) || historyLoading}
+                    onClick={() => deleteSession(session.id)}>×</IconButton>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="research-sidebar-section" aria-labelledby="research-documents-heading">
+        <div className="research-section-heading">
+          <h3 id="research-documents-heading">Documents</h3>
+        </div>
+        {documentError && (
+          <div className="research-panel-error">
+            <ErrorState>Could not refresh documents.</ErrorState>
+            <Button onClick={retryDocuments}>Retry documents</Button>
+          </div>
+        )}
+        {!documents && !documentError && <LoadingState>Loading documents…</LoadingState>}
+        {documents?.length === 0 && <p className="research-muted">No PDFs in this collection.</p>}
+        {documents?.length > 0 && (
+          <ul className="research-documents">
+            {documents.map((item) => (
+              <li key={item.id}>
+                <span className="research-document-name">{item.filename}</span>
+                <span className={`status-badge status-${item.status}`}>{item.status}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Link className="ui-button" to={`/collections/${collectionId}`}>Manage documents</Link>
+      </section>
+
+      <div className="research-nav-footer">
+        <ThemeSelector />
+        {user?.email && <span className="research-account-email">{user.email}</span>}
+        <Button onClick={logout}>Log out</Button>
+      </div>
+    </div>
+  );
+}
+
+export function ResearchSources({ reply, replyNumber }) {
+  const failed = reply?.confidence === "error";
+  const citations = failed ? [] : reply?.citations ?? [];
+  return (
+    <section className="research-sources" aria-labelledby="research-sources-title">
+      <header>
+        <h2 id="research-sources-title">Sources</h2>
+        {reply && <p className="research-source-reply">Assistant reply {replyNumber}</p>}
+      </header>
+      {failed ? (
+        <div className="research-source-empty">
+          <h3>No sources for this reply</h3>
+          <p className="research-muted">Answer generation failed. Earlier replies still have their own sources where available.</p>
+        </div>
+      ) : citations.length === 0 ? (
+        <p className="research-muted">{reply ? "No sources were attached to this reply." : "Sources appear here when an answer includes retrieved passages."}</p>
+      ) : (
+        <>
+          <p className="research-muted">Retrieved passages associated with this reply.</p>
+          <ol className="research-source-list" role="list">
+            {citations.map((citation, index) => (
+              <li key={index}>
+                <details className="research-source-card">
+                  <summary>
+                    <span className="research-source-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                    <span className="research-source-metadata">
+                      <span className="research-source-name" title={citation.document_name}>{citation.document_name}</span>
+                      <span className="research-source-page">Page {citation.page_number}</span>
+                    </span>
+                    <span className="research-source-chevron" aria-hidden="true" />
+                  </summary>
+                  <p>{citation.excerpt}</p>
+                </details>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </section>
+  );
+}
