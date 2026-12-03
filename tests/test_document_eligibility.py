@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+import httpx
+from groq import APIStatusError
 from sqlalchemy import create_engine, delete
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -280,18 +282,37 @@ class TestDocumentEligibility(unittest.TestCase):
 
     def test_qa_provider_failure_reports_error_without_citation_cards(self):
         self.vector_candidates(self.ready)
-        provider = Mock()
-        provider.generate_structured.side_effect = RuntimeError("Synthetic structured response failure")
-        provider.generate_text.side_effect = RuntimeError("Synthetic plain response failure")
-        with patch.object(chat_service, "get_llm", return_value=provider), \
-             patch.object(settings, "LLM_FALLBACK_MODELS", ""):
-            result = self.chat("What is covered?")
-        provider.generate_structured.assert_called_once()
-        provider.generate_text.assert_called_once()
-        self.assertIn("Please try again later.", result[1])
-        self.assertEqual(result[4], "error")
-        self.assertEqual(result[5], [])
-        self.assertEqual(result[3], [])
+        for status, code, plain_attempts in (
+            (401, "invalid_api_key", 2),
+            (429, "rate_limit_exceeded", 0),
+        ):
+            with self.subTest(status=status):
+                request = httpx.Request("POST", "https://example.invalid")
+                error = APIStatusError(
+                    "Synthetic provider failure",
+                    response=httpx.Response(status, request=request),
+                    body={"code": code},
+                )
+                provider = Mock()
+                provider.generate_structured.side_effect = error
+                provider.generate_text.side_effect = error
+                with patch.object(chat_service, "get_llm", return_value=provider), \
+                     patch.object(settings, "RETRIEVAL_MODE", "vector"), \
+                     patch.object(settings, "LLM_FALLBACK_MODELS", "synthetic-fallback"), \
+                     patch.object(chat_service.query_log_repository, "create"):
+                    session, answer, reasoning, citations, confidence, followups, *_ = (
+                        chat_service.send_message(self.db, self.user_id, self.collection, "What is covered?", None)
+                    )
+                self.assertEqual(provider.generate_structured.call_count, 2)
+                self.assertEqual(provider.generate_text.call_count, plain_attempts)
+                self.assertEqual(answer, "The AI service is temporarily unavailable. Please try again later.")
+                self.assertEqual(reasoning, "No answer could be generated.")
+                self.assertEqual(confidence, "error")
+                self.assertEqual(followups, [])
+                self.assertEqual(citations, [])
+                history = chat_service.list_messages(self.db, self.user_id, session.id)
+                self.assertEqual(history[-1].content, answer)
+                self.assertEqual(history[-1].citations, [])
 
     def test_qa_citation_provenance_does_not_validate_an_unsupported_claim(self):
         self.ready.page_content = "The marker is blue."

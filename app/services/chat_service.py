@@ -277,13 +277,9 @@ Question: {question}"""
     answer, reasoning, follow_up_questions, model_used = _invoke_with_fallback(prompt)
 
     if answer is None:
-        # Every model in the fallback chain failed — most likely every
-        # configured model has hit its quota. A crash here would show the
-        # user a raw "Failed to fetch"; this is the friendly alternative.
         return (
-            "The AI service has reached its daily quota. Please try again later.",
-            "No answer could be generated — every configured AI model is "
-            "currently unavailable or has reached its quota.",
+            "The AI service is temporarily unavailable. Please try again later.",
+            "No answer could be generated.",
             [],
             "",
         )

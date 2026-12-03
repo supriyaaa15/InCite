@@ -373,3 +373,21 @@ used disposable PostgreSQL 16.14, temporary Chroma storage, deterministic
 embeddings, and mocked provider responses. It removed the PostgreSQL
 container. The runs reported existing Pydantic and Starlette/AnyIO
 deprecations. No live Groq responses or answer-quality scores were collected.
+
+## Neutral message when answer generation fails
+
+Local chat showed a daily-quota message after the provider rejected the
+configured credential with HTTP 401. The fallback chain used the same message
+for every exhausted attempt, regardless of the provider error. The response
+now reports that the AI service is temporarily unavailable and asks the user
+to try again later. The fallback sequence, error status, retrieval behavior,
+and citation suppression are unchanged.
+
+The offline unit suite passed 195 tests with two Pydantic deprecation warnings.
+The regression test covers mocked HTTP 401 and 429 failures, checks the neutral
+wording, and verifies that failed answers return and save zero citation cards.
+
+A running application container without auto-reload must be restarted or
+recreated to load updated Python code, even when the source is bind-mounted.
+Recreate the app container if its Compose environment has changed. No
+container was restarted or recreated during this change.
