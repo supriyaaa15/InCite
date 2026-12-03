@@ -17,14 +17,44 @@ for debugging.
 Comparisons and recommendations return no citation cards and can show a generic
 introduction with empty results after a provider error.
 
-## AQ05 pilot result
+## Frozen-evidence pilot results
 
-AQ05 passed an offline claim-level review. Five factual claims were supported
-and two were partially supported. Neither qualification changed the core
-answer. Both concerned wording broader than the supplied evidence. This was
-one generated answer against a fixed evidence set and cannot establish
-overall answer reliability. The frozen replay bypassed citation-card generation.
-The question, raw response, and detailed review remain private.
+The pilot tested whether generated answers stay within the evidence they
+receive. Three cases covered answerable, unsupported, and partially answerable
+questions. The real captures used frozen request bodies to hold the selected
+passages fixed. For each saved answer, an assistant reviewer compared its
+claims against the exact supplied excerpts and checked whether the answer
+acknowledged missing information. The offline validator checks the saved record
+and summarizes judgments. It does not assign claim grades. Prompts, excerpts,
+responses, and detailed reviews remain private.
+
+- **AQ05, answerable.** Passed with precision notes. Five claims were supported
+  and two were partially supported because their wording went beyond the
+  evidence. No claims were wholly unsupported or contradicted.
+- **AQ09, unsupported.** Passed correctness, faithfulness, and appropriate
+  refusal. The answer acknowledged that the excerpts did not establish the
+  requested figure and gave no estimate.
+- **AQ07, partially answerable.** Inconclusive. The journal recorded one
+  outbound attempt with the approved request body. The client timed out before
+  recording a response and saved no answer to grade. The journal cannot
+  establish whether the provider processed the request.
+
+The private launcher inherited HTTPX's 5-second read timeout. It now uses a
+30-second read timeout and 5-second connect, write, and pool timeouts. A
+simulated 8-second read returned a structured response, and a simulated
+31-second read timed out with a sanitized journal. These checks preserved the
+one-send limit with no retries, fallbacks, or redirects. The corrected launcher
+has only been verified offline.
+
+Retrieval quality measures whether relevant passages are found. Citation
+provenance tracks whether displayed cards came from eligible passages supplied
+to the model. Answer faithfulness measures whether those passages support the
+claims the model actually makes. Frozen replay bypasses live retrieval and the
+application's citation-card path. The two completed reviews show appropriate
+handling of missing evidence in one case and overly broad wording in another.
+They are too few to estimate overall reliability. Handling of partially
+answerable questions remains unverified, and AQ07 is excluded from answer-quality
+judgments.
 
 ## Citation-card verification
 
