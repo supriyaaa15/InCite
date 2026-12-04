@@ -18,11 +18,15 @@ A caught database or Chroma probe error returns HTTP 200 with `status: "error"`,
 
 | Method and path | Request | Success |
 | --- | --- | --- |
-| `POST /auth/register` | `email`, `password` (at least eight characters) | 201 with `id`, `email`, `created_at` |
+| `POST /auth/register` | `full_name`, `email`, `password` | 201 with the profile |
 | `POST /auth/login` | `email`, `password` | 200 with `access_token` and `token_type: "bearer"` |
-| `GET /auth/me` | Bearer token | 200 with `id`, `email`, `created_at` |
+| `GET /auth/me` | Bearer token | 200 with the profile |
+| `PATCH /auth/me` | Bearer token and `full_name` | 200 with the updated profile |
+| `POST /auth/me/password` | Bearer token, `current_password`, `new_password`, `confirm_password` | 204, then sign in again |
 
-Register and login are public. Register returns 409 for an existing email. Login returns 401 for invalid credentials. Send `Authorization: Bearer <token>` to `/auth/me` and the resource routes below. With the pinned FastAPI version, missing or non-Bearer authorization returns 403. An invalid or expired Bearer token returns 401. Invalid request fields or path UUIDs can return 422.
+The profile contains `id`, `email`, `created_at`, and `full_name`, which may be null for accounts created before this feature. Registration and profile updates require a trimmed name of 1–100 characters. New passwords require at least eight characters and at most 72 UTF-8 bytes. Password validation errors omit submitted values.
+
+Register and login are public. Register returns 409 for an existing email. Login returns 401 for invalid credentials. Send `Authorization: Bearer <token>` to account settings and the resource routes below. Missing or non-Bearer authorization returns 403. Invalid, expired, or revoked Bearer tokens return 401. An incorrect current password or password reuse returns 400. Invalid request fields, mismatched password confirmation, or invalid path UUIDs can return 422.
 
 ## Collections
 

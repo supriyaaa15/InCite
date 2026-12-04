@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Account settings
+
+- Added signup names and shared Profile and Security settings for the library and workspace. Existing accounts can continue with their email as the account label and add their name later.
+- Password changes verify the current password, enforce bcrypt’s 72-byte limit for new passwords, and invalidate previous sessions. The database resolves concurrent password changes so only one update can succeed for the same session version.
+
 ### UI redesign
 
 - Added a responsive application shell, light, dark, and system appearance, and redesigned sign-in and registration. Invalid credentials stay on the form, while expired authenticated sessions redirect to sign-in.

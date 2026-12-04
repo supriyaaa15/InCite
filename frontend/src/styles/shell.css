@@ -116,10 +116,7 @@
 }
 
 .account-footer {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2);
+  position: relative;
   flex: none;
   min-width: 0;
   margin-block-start: auto;
@@ -145,12 +142,6 @@
   white-space: nowrap;
   font-size: var(--text-small);
   color: var(--color-sidebar-muted);
-}
-
-.account-footer .ui-icon-button {
-  background: transparent;
-  border-color: transparent;
-  color: var(--color-primary);
 }
 
 .sidebar-collections {
@@ -359,11 +350,7 @@
   white-space: nowrap;
 }
 
-.workspace-shell[data-sidebar="compact"] .workspace-sidebar .account-footer {
-  grid-template-columns: auto;
-}
-
-.workspace-shell[data-sidebar="compact"] .workspace-sidebar :is(.account-avatar, .account-identity) {
+.workspace-shell[data-sidebar="compact"] .workspace-sidebar .account-identity {
   display: none;
 }
 

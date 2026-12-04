@@ -1,10 +1,12 @@
 """Exercise Phase 1A against migrated PostgreSQL 16 and embedded Chroma."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import re
 import time
+from threading import Barrier
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -22,6 +24,7 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 import fitz
 import httpx
+from jose import jwt
 from requests.adapters import HTTPAdapter
 from sqlalchemy import event, select, text
 from sqlalchemy.engine import make_url
@@ -53,13 +56,13 @@ from app.core.collection_artifacts import collection_artifact_lock
 from app.api import document_routes
 from app.core.config import settings
 from app.core.database import SessionLocal, engine
-from app.core.security import create_access_token
+from app.core.security import create_access_token, hash_password
 from app.main import app
 from app.models import ChatSession, Chunk, Collection, Document, Message, User
 from app.models.chat import MessageRole
 from app.models.document import DocumentStatus
 from app.models.query_log import QueryLog
-from app.repositories import document_repository
+from app.repositories import document_repository, user_repository
 from app.services import chat_service, comparison_service, deletion_cleanup, deletion_service, ingestion_service, retrieval_service
 
 
@@ -94,8 +97,8 @@ def migrated_database():
         user_id, collection_id, doc_id = uuid4(), uuid4(), uuid4()
         with engine.begin() as connection:
             connection.execute(text(
-                "INSERT INTO users (id, email, hashed_password) VALUES (:id, 'migration@example.test', 'synthetic')"
-            ), {"id": user_id})
+                "INSERT INTO users (id, email, hashed_password) VALUES (:id, 'migration@example.com', :password)"
+            ), {"id": user_id, "password": hash_password("Legacy-test-password")})
             connection.execute(text(
                 "INSERT INTO collections (id, user_id, name) VALUES (:id, :user_id, 'Existing')"
             ), {"id": collection_id, "user_id": user_id})
@@ -108,6 +111,9 @@ def migrated_database():
             assert document_repository.get_ready_document_names(db, collection_id, {doc_id}) == {doc_id: "existing.pdf"}
             collection = db.get(Collection, collection_id)
             assert collection.delete_requested_at is None and collection.cleanup_completed_at is None
+            user = db.get(User, user_id)
+            assert user.full_name is None and user.auth_version == 0
+            assert collection.user_id == user_id
         print(f"\nVerified {identity[4]}")
         print(f"Chroma {chromadb.__version__}: PersistentClient, temporary storage, cosine, 2D embeddings")
         yield
@@ -219,6 +225,127 @@ def names(results):
 
 def auth(user_id):
     return {"Authorization": f"Bearer {create_access_token(str(user_id))}"}
+
+
+def signup_account(client):
+    email = f"account-{uuid4().hex}@example.com"
+    password = "Synthetic-current-password"
+    response = client.post("/auth/register", json={
+        "email": email, "full_name": "  Aïcha O’Neil · 李  ", "password": password,
+    })
+    assert response.status_code == 201
+    assert set(response.json()) == {"id", "email", "full_name", "created_at"}
+    assert response.json()["full_name"] == "Aïcha O’Neil · 李"
+    return email, password, UUID(response.json()["id"])
+
+
+def login_headers(client, email, password):
+    response = client.post("/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def password_fields(current, new):
+    return {"current_password": current, "new_password": new, "confirm_password": new}
+
+
+def test_auth_profile_updates_only_the_authenticated_account():
+    with TestClient(app) as client:
+        email, password, user_id = signup_account(client)
+        other_email, other_password, _ = signup_account(client)
+        headers = login_headers(client, email, password)
+        other_headers = login_headers(client, other_email, other_password)
+        assert client.patch("/auth/me", json={"full_name": "Someone"}).status_code in (401, 403)
+        assert client.post("/auth/me/password", json=password_fields(password, "New-password")).status_code in (401, 403)
+        assert client.patch("/auth/me", headers=headers, json={"full_name": " "}).status_code == 422
+        assert client.patch("/auth/me", headers=headers, json={
+            "full_name": "New profile", "email": other_email,
+        }).status_code == 422
+        changed = client.patch("/auth/me", headers=headers, json={"full_name": "  李・D’Arcy  "})
+        assert changed.status_code == 200
+        assert changed.json()["id"] == str(user_id)
+        assert changed.json()["full_name"] == "李・D’Arcy"
+        assert client.get("/auth/me", headers=headers).json() == changed.json()
+        assert client.get("/auth/me", headers=other_headers).json()["full_name"] == "Aïcha O’Neil · 李"
+
+
+def test_migrated_account_and_legacy_tokens_then_revocation():
+    with TestClient(app) as client:
+        email, password = "migration@example.com", "Legacy-test-password"
+        headers = login_headers(client, email, password)
+        identity = client.get("/auth/me", headers=headers).json()
+        assert identity["full_name"] is None
+        legacy = jwt.encode(
+            {"sub": identity["id"], "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+            settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM,
+        )
+        legacy_headers = {"Authorization": f"Bearer {legacy}"}
+        assert client.get("/auth/me", headers=legacy_headers).status_code == 200
+        assert len(client.get("/collections", headers=legacy_headers).json()) == 1
+        changed = client.post("/auth/me/password", headers=headers, json=password_fields(password, "New-legacy-password"))
+        assert changed.status_code == 204 and not changed.content
+        for token in (headers, legacy_headers):
+            for path in ("/auth/me", "/collections", "/sessions"):
+                assert client.get(path, headers=token).status_code == 401
+        assert client.post("/auth/login", json={"email": email, "password": password}).status_code == 401
+        fresh = login_headers(client, email, "New-legacy-password")
+        assert len(client.get("/collections", headers=fresh).json()) == 1
+        assert client.patch("/auth/me", headers=fresh, json={"full_name": "Legacy Account"}).status_code == 200
+        with SessionLocal() as db:
+            assert db.get(User, UUID(identity["id"])).auth_version == 1
+
+
+def test_auth_rejects_password_errors_without_echoing_credentials():
+    with TestClient(app) as client:
+        email, password, _ = signup_account(client)
+        headers = login_headers(client, email, password)
+        wrong = "Synthetic-wrong-current-password"
+        assert client.post("/auth/me/password", headers=headers, json=password_fields(
+            wrong, "New-password",
+        )).json() == {"detail": "Current password is incorrect."}
+        assert client.get("/auth/me", headers=headers).status_code == 200
+        assert client.post("/auth/me/password", headers=headers, json=password_fields(
+            password, password,
+        )).status_code == 400
+        for body in (
+            {**password_fields(password, "New-password"), "confirm_password": wrong},
+            password_fields(password, "é" * 37),
+        ):
+            response = client.post("/auth/me/password", headers=headers, json=body)
+            assert response.status_code == 422
+            assert all("input" not in item for item in response.json()["detail"])
+            assert all(value not in response.text for value in body.values())
+        response = client.post("/auth/register", json={"password": wrong})
+        assert response.status_code == 422 and wrong not in response.text
+        assert client.get("/auth/me", headers=headers).status_code == 200
+
+
+def test_concurrent_password_changes_commit_only_once(monkeypatch):
+    with TestClient(app) as client:
+        email, password, user_id = signup_account(client)
+        headers = login_headers(client, email, password)
+        ready = Barrier(2, timeout=20)
+        original = user_repository.replace_password
+
+        def wait_for_both_verified(db, user, new_hash):
+            assert user.auth_version == 0
+            ready.wait()
+            return original(db, user, new_hash)
+
+        monkeypatch.setattr(user_repository, "replace_password", wait_for_both_verified)
+        passwords = ["First-replacement-password", "Second-replacement-password"]
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            responses = list(workers.map(
+                lambda new: client.post("/auth/me/password", headers=headers, json=password_fields(password, new)),
+                passwords,
+            ))
+        assert sorted(response.status_code for response in responses) == [204, 401]
+        for new, response in zip(passwords, responses):
+            login = client.post("/auth/login", json={"email": email, "password": new})
+            assert login.status_code == (200 if response.status_code == 204 else 401)
+        assert client.get("/auth/me", headers=headers).status_code == 401
+        with SessionLocal() as db:
+            assert db.get(User, user_id).auth_version == 1
 
 
 def _cleanup_fixture(corpus, key="alpha"):

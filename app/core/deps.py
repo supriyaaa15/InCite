@@ -28,9 +28,10 @@ def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
 
-    user_id_str = decode_access_token(credentials.credentials)
-    if user_id_str is None:
+    claims = decode_access_token(credentials.credentials)
+    if claims is None:
         raise unauthorized
+    user_id_str, auth_version = claims
 
     try:
         user_id = uuid.UUID(user_id_str)
@@ -38,7 +39,7 @@ def get_current_user(
         raise unauthorized
 
     user = user_repository.get_by_id(db, user_id)
-    if user is None:
+    if user is None or user.auth_version != auth_version:
         raise unauthorized
 
     return user

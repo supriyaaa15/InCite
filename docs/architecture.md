@@ -6,7 +6,32 @@ The [HTTP API](api.md), [database schema](database.md), and [deployment guide](.
 
 The React/Vite frontend calls the FastAPI API with a Bearer token. API routes validate requests and enforce resource ownership with the service layer. Services orchestrate ingestion, retrieval, and generation. SQLAlchemy models and repositories represent and query PostgreSQL records. Alembic manages schema migrations.
 
-- **PostgreSQL** is authoritative for ownership, document readiness, deletion state, chunk records, chat history, and query logs.
+- **PostgreSQL** is authoritative for accounts, ownership, document readiness, deletion state, chunk records, chat history, and query logs.
+
+### Account settings and session revocation
+
+Signup requires a trimmed full name of 1–100 characters. Migration
+`e5f6a7b8c9d0` follows `d4e5f6a7b8c9` and adds nullable `full_name` and
+non-null `auth_version` with a database default of 0. Existing rows and
+ownership relationships are preserved. Follow the deployment migration
+sequence below and verify the new revision before starting the updated app.
+
+- `GET /auth/me` returns the account ID, email, creation time, and nullable full name.
+- `PATCH /auth/me` accepts `full_name` and returns the updated profile. The authenticated token determines which row can be updated.
+- `POST /auth/me/password` accepts `current_password`, `new_password`, and `confirm_password`, returning HTTP 204 on success. An incorrect current password or password reuse returns HTTP 400. Invalid input returns HTTP 422 with input values removed.
+
+Password hashing uses bcrypt. New passwords require at least eight characters
+and at most 72 UTF-8 bytes. The password update matches the authorized
+row and its observed version, then replaces the hash and increments the
+version in one conditional PostgreSQL update. A competing update against the
+same version cannot overwrite the winner. All protected routes compare the
+signed token version with PostgreSQL. Pre-upgrade tokens without a version
+are treated as version 0. Revocation applies at the next authorization check
+for each request. A request already authorized may finish.
+
+Downgrading removes stored profile names and session versions. If a
+downgrade is necessary, rotate the JWT signing secret before serving traffic
+to prevent previously revoked tokens from becoming valid again.
 - **Embedded Chroma** stores embeddings, searchable chunk text, and metadata in a per-collection cosine index. Reads use a native, non-creating collection lookup.
 - **Local filesystem** holds the original PDFs under `UPLOAD_DIR` and Chroma data under `CHROMA_PERSIST_PATH`.
 - **In-process BM25 indexes** are built lazily from Chroma text and cached per collection. Ingestion and deletion invalidate affected indexes.

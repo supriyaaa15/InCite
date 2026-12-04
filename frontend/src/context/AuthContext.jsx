@@ -32,8 +32,8 @@ export function AuthProvider({ children }) {
     setToken(access_token);
   }
 
-  async function register(email, password) {
-    await api.register(email, password);
+  async function register(email, password, fullName) {
+    await api.register(email, password, fullName);
     await login(email, password); // register doesn't return a token, so log in right after
   }
 
@@ -43,8 +43,18 @@ export function AuthProvider({ children }) {
     setUser(null);
   }
 
+  async function updateProfile(fullName) {
+    const profile = await api.updateProfile(token, fullName);
+    if (localStorage.getItem("incite_token") === token) setUser(profile);
+  }
+
+  async function changePassword(passwords) {
+    await api.changePassword(token, passwords);
+    logout();
+  }
+
   return (
-    <AuthContext.Provider value={{ token, user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ token, user, loading, login, register, logout, updateProfile, changePassword }}>
       {children}
     </AuthContext.Provider>
   );

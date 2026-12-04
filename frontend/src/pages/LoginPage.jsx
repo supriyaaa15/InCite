@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import ThemeControl from "../components/ThemeControl";
 import { ErrorState, IconButton } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
+import { fullNameError, newPasswordError } from "../utils/accountValidation";
 import "../styles/auth.css";
 
 function AuthBrand() {
@@ -38,6 +39,7 @@ export default function LoginPage() {
   const heading = useRef(null);
   const { login, register } = useAuth();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const isSignup = mode === "register";
   const headingText = isSignup ? "Create your account." : "Welcome back.";
   const submitText = isSignup ? "Create account" : "Log in";
@@ -70,12 +72,14 @@ export default function LoginPage() {
     const data = new FormData(form);
     const email = data.get("email").trim();
     const password = data.get("password");
+    const fullName = isSignup ? data.get("full_name").trim() : "";
     const errors = {};
+    if (isSignup && fullNameError(fullName)) errors.full_name = fullNameError(fullName);
     if (!email) errors.email = "Enter your email address.";
     else if (form.elements.email.validity.typeMismatch) errors.email = "Enter a valid email address.";
 
     if (!password) errors.password = "Enter your password.";
-    else if (isSignup && password.length < 8) errors.password = "Use at least 8 characters.";
+    else if (isSignup && newPasswordError(password)) errors.password = newPasswordError(password);
 
     setFieldErrors(errors);
     setError(null);
@@ -88,7 +92,7 @@ export default function LoginPage() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      if (isSignup) await register(email, password);
+      if (isSignup) await register(email, password, fullName);
       else await login(email, password);
       navigate("/", { replace: true });
     } catch (requestError) {
@@ -111,7 +115,24 @@ export default function LoginPage() {
           </header>
 
           {error && <ErrorState>{error}</ErrorState>}
+          {!isSignup && state?.passwordUpdated && (
+            <p className="library-feedback" role="status">Password updated. Log in with your new password.</p>
+          )}
           <form className="auth-form" onSubmit={handleSubmit} noValidate aria-busy={submitting}>
+            {isSignup && (
+              <div className="auth-field">
+                <label htmlFor="full_name">Full name</label>
+                <input
+                  id="full_name" name="full_name" autoComplete="name"
+                  required readOnly={submitting} onChange={clearError}
+                  aria-invalid={fieldErrors.full_name ? true : undefined}
+                  aria-describedby={fieldErrors.full_name ? "full-name-error" : undefined}
+                />
+                {fieldErrors.full_name && (
+                  <p id="full-name-error" className="auth-field-error" role="alert">{fieldErrors.full_name}</p>
+                )}
+              </div>
+            )}
             <div className="auth-field">
               <label htmlFor="email">Email address</label>
               <input

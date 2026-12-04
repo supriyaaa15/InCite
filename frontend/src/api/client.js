@@ -28,7 +28,10 @@ async function request(path, { method = "GET", body, formData, token, signal } =
     let detail = "Something went wrong. Please try again.";
     try {
       const data = await res.json();
-      detail = data.detail || detail;
+      if (typeof data.detail === "string") detail = data.detail;
+      else if (path.startsWith("/auth/") && Array.isArray(data.detail)) {
+        detail = data.detail.map((issue) => issue.msg).filter(Boolean).join(" ") || detail;
+      }
     } catch {
       // response wasn't JSON — keep the generic message
     }
@@ -40,11 +43,18 @@ async function request(path, { method = "GET", body, formData, token, signal } =
 }
 
 export const api = {
-  register: (email, password) =>
-    request("/auth/register", { method: "POST", body: { email, password } }),
+  register: (email, password, fullName) =>
+    request("/auth/register", { method: "POST", body: { email, password, full_name: fullName } }),
   login: (email, password) =>
     request("/auth/login", { method: "POST", body: { email, password } }),
   me: (token) => request("/auth/me", { token }),
+  updateProfile: (token, fullName) =>
+    request("/auth/me", { method: "PATCH", body: { full_name: fullName }, token }),
+  changePassword: (token, { currentPassword, newPassword, confirmPassword }) =>
+    request("/auth/me/password", {
+      method: "POST", token,
+      body: { current_password: currentPassword, new_password: newPassword, confirm_password: confirmPassword },
+    }),
 
   listCollections: (token) => request("/collections", { token }),
   createCollection: (token, name) =>

@@ -44,11 +44,32 @@ and redirects when the failing request sent a Bearer token. Registration still
 creates the account and then signs in using the existing API. The appearance
 control shares the application's light, dark, and system preference.
 
-The library and workspace share a compact account footer with initials
-derived from the existing account identifier, an ellipsized email address,
-and a labeled logout icon. The full email remains available in the text and
-tooltip. A future profile name can supply the display identity in this
-component when account data includes one.
+Signup adds Full name above the email field. Sign-in still uses email and
+password. The library and workspace reuse one account footer that shows
+the saved name and initials, or the email identifier for an older account
+without a name. Its disclosure provides Edit profile, Change password, and
+Log out, and closes on Escape, outside interaction, or focus leaving the control.
+
+Settings use a native modal with keyboard-selectable Profile and Security
+tabs. Profile keeps the registered email read-only and updates the shared
+identity as soon as the server saves the name. Security provides individual
+visibility buttons, password-manager autocomplete, and inline validation.
+A successful password change returns the browser to sign-in. In a mobile
+drawer, closing settings restores focus to the account control.
+
+Account settings passed the production build and mocked Chrome checks for
+signup, immediate and persisted name updates, password validation and sign-out,
+keyboard tab selection, Escape, and focus restoration. The checks covered
+desktop, the compact sidebar, and workspace drawers at 320 and 390 px. Theme
+checks covered light, dark, and changes to the system preference. Native
+mobile keyboards and screen readers were outside this pass.
+
+Synthetic previews for visual review
+
+- Signup in [light](screenshots/account-signup-light.webp) and [dark](screenshots/account-signup-dark.webp).
+- Account menu in [light](screenshots/account-menu-light.webp) and [dark](screenshots/account-menu-dark.webp).
+- Profile settings in [light](screenshots/account-profile-light.webp) and [dark](screenshots/account-profile-dark.webp).
+- Security settings in [light](screenshots/account-security-light.webp), [dark](screenshots/account-security-dark.webp), and [mobile dark](screenshots/account-mobile-security-dark.webp).
 
 ## Research library
 

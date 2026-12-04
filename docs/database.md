@@ -4,7 +4,7 @@ Alembic manages the schema. All seven tables have a UUID primary key `id` and a 
 
 | Table | Other fields |
 | --- | --- |
-| `users` | `email` (unique), `hashed_password` |
+| `users` | `email` (unique), `hashed_password`, `full_name` (nullable), `auth_version` (default 0) |
 | `collections` | `user_id` → users, `name`, `delete_requested_at`, `cleanup_completed_at`, `cleanup_attempts`, `cleanup_retry_at`, `cleanup_error` |
 | `documents` | `collection_id` → collections, `filename`, `file_path`, `page_count`, `status`, `error_code`, `error_message`, `delete_requested_at`, `cleanup_attempts`, `cleanup_retry_at`, `cleanup_error` |
 | `chunks` | `document_id` → documents, `page_number`, `chunk_index`, `content`, `chroma_id` |

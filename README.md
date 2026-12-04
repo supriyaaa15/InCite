@@ -12,7 +12,7 @@ InCite is a workspace for asking questions about a collection of PDFs. Upload do
 - **Conversation** keeps Markdown answers, follow-ups, and the composer in the center. Comparison and recommendation requests return structured results.
 - **Sources** show the filename, physical PDF page, and expandable excerpt from the selected reply's retrieved evidence. On smaller screens, navigation and sources open as drawers.
 
-On desktop, navigation and sources can be resized or collapsed independently. The workspace saves their widths and visibility locally. Sign-in, signup, and authenticated pages share a compact light, dark, and system theme control. The sidebar shows the account email with an accessible logout icon. All screenshots use fictional research material and a synthetic account.
+On desktop, navigation and sources can be resized or collapsed independently. The workspace saves their widths and visibility locally. Sign-in, signup, and authenticated pages share a compact light, dark, and system theme control. The sidebar account menu opens profile and password settings and provides a log-out action. All screenshots use fictional research material and a synthetic account.
 
 ### Interface gallery
 
@@ -35,6 +35,7 @@ On desktop, navigation and sources can be resized or collapsed independently. Th
 ## Features
 
 - **Private collections and chat history.** JWT authentication and server-side ownership checks scope collections, uploads, retrieval, and chat history to the signed-in user.
+- **Account settings.** Set or update your full name from the account menu. Changing your password requires your current password and signs you out on all devices. Existing accounts can add a name after signing in.
 - **PDF management.** Search and sort collections, upload one PDF at a time by drag and drop or file picker, and track processing, ready, and failed states. PyMuPDF extracts text in the background and preserves physical page numbers.
 - **Hybrid retrieval.** Chroma vector search finds semantic matches. BM25 finds exact terms. Reciprocal Rank Fusion combines the ranked candidates, with vector-only search and CrossEncoder reranking available as explicit options.
 - **Evidence-aware Q&A.** PostgreSQL filters out ineligible documents before their text reaches generation. Q&A source cards identify the passages supplied with that answer. Source provenance helps readers locate evidence. Checking whether a passage supports a specific claim still requires review.

@@ -640,3 +640,42 @@ lossless WebP images show the light and dark Workspace, the Library, document
 management, and the mobile Workspace. The gallery uses mocked API responses.
 The integrated FastAPI and ingestion results above describe the earlier
 browser journey. The final UI changes were checked separately in Chrome.
+
+## Account settings and password session revocation
+
+Registration now validates and stores a full name. The shared account
+control opens Profile or Security settings in the library and workspace.
+Existing accounts display their email until a name is saved. Successful edits
+update the shared authentication state and persist in PostgreSQL.
+
+Alembic revision `e5f6a7b8c9d0` adds nullable `users.full_name` and non-null
+`users.auth_version` with a database default of 0. Apply the migration
+using the documented deployment sequence before starting the updated app.
+The migration preserves account IDs, existing passwords, and ownership.
+
+Password changes verify the current bcrypt hash, enforce the 72-byte limit
+for the replacement, and compare the observed session version in the same
+SQL statement that writes the new hash and increments the version. This
+avoids holding a row lock through bcrypt while ensuring a stale change
+cannot overwrite a winning update. Signed tokens without a version still
+work for version-0 accounts. Invalidated tokens fail their next protected
+request. Request validation omits submitted values from auth errors, and
+database exceptions hide bound parameters.
+
+Verification passed with 211 unit tests and 51 integration tests against
+disposable PostgreSQL 16 and Chroma, with zero failures or skips. The
+integration suite tested migration of a populated schema, authorization,
+password validation, concurrent changes, and legacy token revocation.
+The production build and mocked Chrome account workflow passed, including
+mobile drawers at 320 and 390 px, keyboard focus restoration, and immediate
+profile updates. Browser checks used synthetic accounts and mocked HTTP.
+Groq and persistent application data were outside the test scope.
+
+Local rollout verification followed the disposable tests. The PostgreSQL
+backup was nonempty, and `pg_restore --list` confirmed a readable archive
+catalog with the expected tables. Account, collection, document, chat-session,
+and message counts matched before and after the upgrade to `e5f6a7b8c9d0`.
+Only the app container was recreated. The original database container and
+the PostgreSQL, upload, and Chroma mounts were retained. The health check and
+both new routes were verified against the running app. A manual check confirmed
+that saving a profile name worked through Account settings.
