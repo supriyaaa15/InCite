@@ -545,3 +545,98 @@ focus, disclosures, Markdown and containment, pending sends, source selection
 after provider failure, themes, and responsive drawers. The checks used
 synthetic API responses and browser emulation. Native handset keyboards and
 screen-reader interaction were outside the test scope.
+
+## UI redesign release verification
+
+At workspace commit `196abaa`, headless Chrome used the production frontend
+and actual FastAPI routes on loopback. The test used PostgreSQL 16.14 in a
+disposable container, temporary embedded Chroma 0.5.15 and uploads, a
+synthetic account, and a two-page synthetic PDF. PyMuPDF extracted text,
+PostgreSQL stored the chunks, and an existing offline MiniLM snapshot
+generated 384-dimensional embeddings in Chroma. Hybrid retrieval reached a
+deterministic mock at the backend LLM boundary. The browser showed the
+correct filename, physical page 2, and retrieved excerpt. No model download
+or live provider request occurred.
+
+The journey covered signup, logout, login, session and theme persistence,
+collection creation, status updates from processing to ready, saved chats
+and sources after refresh, and mobile drawers. It verified that the pending
+deletion excluded the document from retrieval while its file and vectors were
+still present. The actual worker then removed the PDF, SQL chunks, and vectors.
+Collection deletion updated the dashboard and sidebar and completed cleanup.
+The disposable PostgreSQL container was removed after verification.
+
+The existing backend suites passed **195 unit tests and 47 PostgreSQL/Chroma
+integration tests**, with zero failures or skips. These suites use synthetic
+fixtures and deterministic embeddings where configured. The separate browser
+journey used actual MiniLM embeddings. The production build and
+`git diff --check` passed. Chroma logged a non-blocking PostHog compatibility
+warning because the installed `capture()` signature rejected the positional
+arguments from Chroma's telemetry adapter. The test's outbound HTTP guard
+remained active. Native mobile keyboards, screen-reader interaction, and live
+provider behavior remain outside this verification.
+
+The README screenshots were captured separately from the built UI using
+fictional research fixtures and a loopback demo API. The gallery contains
+five lossless WebP assets and leaves private evaluation material outside Git.
+
+## Workspace usability refinements
+
+Kept the existing UI branch after checking GitHub's main and redesign refs.
+Moved the authenticated theme control into the headers. The button switches
+between light and dark in one action, and a small disclosure retains Follow
+system. The existing preference storage and pre-paint theme update also serve
+the login selector.
+
+Chat deletion now uses the shared confirmation dialog. It shows the chat
+title, prevents repeat requests, and keeps failures in the dialog without
+removing the chat. Focus returns to the original button on dismissal or to
+New chat after successful deletion removes that button. The frontend scan
+found no other browser alert, confirmation, or prompt calls.
+
+Desktop navigation and sources use independently resizable separators.
+Width preferences are local, and resizing keeps chat state and the draft
+intact. The conversation stays at least 500 px wide in the desktop layout.
+Either panel can collapse with its header icon and reopen at the saved width.
+The expanded reading area gives tables, code, and the composer more space.
+User bubbles fit short messages and retain wrapping and an accessible author
+label. Tablet and mobile panels still use drawers.
+
+The isolated Vite production build and mocked Chrome checks passed at 320,
+390, 768, 1024, and 1440 px, with an additional width-limit check at the
+1152 px desktop breakpoint. The checks covered theme persistence, chat
+deletion success and failure, focus and Escape, keyboard and pointer
+resizing, width persistence, Markdown, mobile drawers, and draft and
+request stability. Eight synthetic screenshots were saved outside Git for
+visual review. This pass used mocked responses and no live Groq requests.
+
+## Shared appearance, account footer, and sidebar scrolling
+
+Login and signup now use the same theme control as authenticated pages.
+Password visibility uses the shared icon button. Both sidebars use a compact
+account footer with initials derived from the email identifier, full identity
+text, and an accessible logout icon. The Library and Workspace labels describe
+the same routes and workflows in broader terms. Account names remain a
+separate profile milestone.
+
+Collection shortcuts use the available sidebar height above the account
+footer. The workspace uses a single navigation scroll region for chats and
+documents. Both regions and the conversation and sources panels use thin,
+theme-aware native scrollbars. Desktop visibility is saved alongside widths.
+Drawer close events are scoped to the drawer that fired them so rapid switching
+from navigation to sources leaves the newly opened drawer available.
+
+The isolated production build and two mocked Chrome suites passed at 320,
+390, 768, 1024, and 1440 px. The checks covered login and signup, all theme
+modes, logout and refresh persistence, keyboard password visibility, long
+account identities, pinned footers with 36 collections and 33 chats and PDFs,
+and desktop panel and mobile drawer controls. Seven synthetic screenshots
+were saved outside Git. This pass used mocked API responses. Physical-device,
+screen-reader, and live-provider testing were outside its scope.
+
+The release gallery was regenerated from the final usability build using a
+fictional coastal-research collection and a synthetic account. The five
+lossless WebP images show the light and dark Workspace, the Library, document
+management, and the mobile Workspace. The gallery uses mocked API responses.
+The integrated FastAPI and ingestion results above describe the earlier
+browser journey. The final UI changes were checked separately in Chrome.

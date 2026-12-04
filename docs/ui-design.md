@@ -1,6 +1,6 @@
 # InCite UI design
 
-InCite is an AI research workspace for organizing PDFs, asking questions, and reading the sources used in an answer. Its visual identity is editorial, with forest green, sage, warm ivory, serif headings, and quiet controls. The product tagline is **Your documents. Deeper understanding.**
+InCite is a workspace for organizing PDFs, asking questions, and reading the sources used in an answer. Its visual identity is editorial, with forest green, sage, warm ivory, serif headings, and quiet controls. The product tagline is **Your documents. Deeper understanding.**
 
 ## Theme and tokens
 
@@ -21,7 +21,7 @@ Source Serif 4 is for headings and the wordmark, Inter for interface and body te
 
 [Shared components](../frontend/src/components/ui.jsx) provide buttons and icon buttons, page headings, and simple loading, empty, and error states. Use labeled native inputs and selects, a real link for navigation, a button for an action, and a visible keyboard focus indicator. Keep destructive actions reachable without hover. Use status text alongside color, and let dialogs handle focus containment and Escape. Use the skip link to bypass navigation. Respect reduced motion for transitions and chat scrolling.
 
-Forms and controls can use token-backed CSS without a JavaScript wrapper. The header and login appearance control share the same theme selector.
+Forms and controls can use token-backed CSS without a JavaScript wrapper. Login, signup, and authenticated headers share a one-click light or dark switch and an adjacent keyboard-accessible disclosure for Follow system. The preference remains local across authentication and refresh.
 
 ## Authentication
 
@@ -34,7 +34,8 @@ image assets.
 Both forms use labeled native fields with email input hints and separate
 current-password and new-password autocomplete values. Submission reads the
 form directly so autofilled values are included. The password can be shown or
-hidden with a keyboard-accessible button. Validation describes the affected
+hidden with a keyboard-accessible eye icon button with an explicit label and
+tooltip. Validation describes the affected
 field and focuses the first invalid input. The form keeps one submission in
 flight and reports that state through its submit button and a live status.
 
@@ -42,6 +43,12 @@ Login and registration errors stay on the form. A 401 only clears the session
 and redirects when the failing request sent a Bearer token. Registration still
 creates the account and then signs in using the existing API. The appearance
 control shares the application's light, dark, and system preference.
+
+The library and workspace share a compact account footer with initials
+derived from the existing account identifier, an ellipsized email address,
+and a labeled logout icon. The full email remains available in the text and
+tooltip. A future profile name can supply the display identity in this
+component when account data includes one.
 
 ## Research library
 
@@ -59,6 +66,10 @@ through the router outlet, and the desktop and mobile sidebars use the same
 data for shortcuts. The shortcuts sort a copy newest-created first, independent
 of the dashboard sort. Successful creation and deletion update the shared
 list locally, so navigation and mutations need no second list request.
+Collection shortcuts fill the available sidebar height while the account
+footer stays anchored. Workspace chats and documents share one navigation
+scroll area. These regions, the conversation, and sources use thin,
+theme-aware scrollbars and native keyboard scrolling.
 
 Create and delete use native modal dialogs. The create form trims the name
 and validates the API's 1–200 character limit. Both dialogs show errors inline,
@@ -103,10 +114,19 @@ cancellation.
 
 The existing chat route shows research navigation, the conversation, and
 sources side by side from 72 rem. The desktop side panels can be collapsed
-independently. On narrower screens, navigation and sources open as native
-modal drawers with Escape dismissal and focus restoration. The transcript
-scrolls independently from the composer. The narrow layout responds to
-visual viewport resize events where the browser supports them.
+independently with labeled icon buttons. Pointer handles and keyboard
+separators resize each panel. Arrow keys move the divider in 16 px steps,
+Shift makes a larger step, and Home and End select the current limits.
+Navigation spans 220–390 px and sources 240–430 px, with a 500 px minimum
+conversation at desktop sizes. Preferred widths and visibility are saved
+locally. A reopened panel returns to its saved width when there is room.
+The composer and wide Markdown regions gain
+space when panels close, with prose kept near the reading-width token.
+
+On narrower screens, navigation and sources open as native modal drawers
+with Escape dismissal and focus restoration. The transcript scrolls
+independently from the composer. The narrow layout responds to visual
+viewport resize events where the browser supports them.
 
 Navigation shows the current collection's chats and the ready count from
 the document API. It refreshes document statuses while a PDF is processing.
@@ -114,6 +134,11 @@ With no ready PDFs, the workspace links to document management and keeps
 stored conversations available. New messages and follow-ups share one send
 path. A failed network request restores the draft for review and never
 resends it automatically.
+
+Chat deletion uses the same modal pattern as document and collection
+deletion. It shows the title and keeps failures inline. A successful delete
+of the active chat returns to a new conversation. Dismissing the dialog
+restores focus to its trigger, or to New chat when that trigger was removed.
 
 Each reply's source button selects that reply's citation array. A successful
 live response becomes the selected reply. Loading a saved conversation
@@ -127,11 +152,32 @@ tooltip, and when the disclosure is focused by keyboard or expanded. Cards
 show retrieved passages. They do not verify support for individual claims.
 
 Assistant replies use a quiet divider and readable Markdown typography.
-User messages retain their bubbles. The workspace styles headings and lists,
+User messages use compact, right-aligned bubbles that fit short text and
+wrap long or multiline text. The accessible author label remains on the
+message. The workspace styles headings and lists,
 and puts wide code blocks and standard standalone pipe tables in locally
 scrollable regions. The composer combines the textarea with a labeled arrow
 button and shows when an answer is being prepared. Enter sends a message and
 Shift+Enter starts a new line.
+
+## Release verification
+
+Before the final usability refinements, headless Chrome exercised the built frontend against FastAPI with disposable
+PostgreSQL, temporary Chroma and upload storage, and synthetic research data.
+The journey covered sign-up, session persistence, collection navigation, PDF
+upload, processing-to-ready transitions, actual MiniLM embeddings and hybrid
+retrieval, physical page references, saved chat history, and document and
+collection cleanup. The provider was mocked at the backend boundary.
+
+The final interface passed the production build and mocked Chrome checks at
+320, 390, 768, 1024, and 1440 px. The backend suites passed all 242 tests. The
+earlier integrated run logged a non-blocking Chroma/PostHog telemetry warning.
+Mobile navigation and drawers were exercised in Chrome's emulated viewport. Native mobile keyboards,
+screen-reader interaction, and live-provider behavior remain unverified for
+this release. The [screenshot gallery](../README.md#interface-gallery) uses
+separate fictional fixtures. See the
+[engineering log](engineering-log.md#ui-redesign-release-verification) for
+details.
 
 ## Scope
 

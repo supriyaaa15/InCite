@@ -2,9 +2,17 @@
 
 ## Unreleased
 
+### UI redesign
+
+- Added a responsive application shell, light, dark, and system appearance, and redesigned sign-in and registration. Invalid credentials stay on the form, while expired authenticated sessions redirect to sign-in.
+- Redesigned the library and PDF management with collection search and sorting, single-PDF drag and drop, processing status, and deletion confirmation.
+- Added a three-panel workspace with chat history, a scrollable conversation, and expandable sources for the selected reply. Tablet and mobile layouts use navigation and source drawers.
+- Unified theme controls across sign-in and signed-in screens, compacted the shared account footer, and kept long sidebar lists scrollable. Desktop panel visibility is saved alongside widths. Chat deletion uses the shared confirmation dialog.
+- Verified the production frontend against FastAPI, disposable PostgreSQL and Chroma, and real offline MiniLM embeddings. The browser journey covered PDF ingestion, retrieval, citation rendering, and durable deletion. Generation used a mocked LLM at the backend boundary. All 242 backend tests passed. Chroma logged a non-blocking PostHog compatibility warning. Native mobile keyboards, screen readers, and the live provider remain unverified for this release.
+
 ### Documentation
 
-- Updated the API, architecture, database, and frontend guides to match current behavior. Marked historical dependency and retrieval decisions and indexed the engineering milestones.
+- Updated the README with a synthetic screenshot gallery, local setup, evaluation limitations, and release verification. The API, architecture, database, and frontend guides document the existing contracts.
 
 ### Deletion lifecycle foundation
 
@@ -23,7 +31,7 @@
 - Retrieval uses validated `RetrievedChunk` values for vector hits and BM25 hydration. Queries call the cached MiniLM encoder directly.
 - Chat generation now uses the official Groq SDK. The provider preserves the existing named tools, prompt bodies, model order, and retry and timeout settings.
 - Vector retrieval now queries embedded Chroma directly with the existing MiniLM embeddings. It preserves result order, distances, and chunk IDs.
-- Added independent vector and BM25 candidate pools, RRF over their union, and Chroma hydration for BM25-only hits. Hybrid retrieval and CrossEncoder reranking are optional. Vector search remains the configured default.
+- Added independent vector and BM25 candidate pools, RRF over their union, and Chroma hydration for BM25-only hits. Hybrid retrieval is the default. Vector search and CrossEncoder reranking are explicit options.
 - Switched chat generation from Gemini to Groq, with a configurable model fallback chain.
 - The chunk benchmark replaces the document-level benchmark and requires an explicit labeled JSON file via `--questions`.
 
