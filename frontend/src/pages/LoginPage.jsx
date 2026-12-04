@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import ThemeSelector from "../components/ThemeSelector";
-import { ErrorState } from "../components/ui";
+import ThemeControl from "../components/ThemeControl";
+import { ErrorState, IconButton } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 import "../styles/auth.css";
 
@@ -15,7 +15,7 @@ function AuthBrand() {
       <div className="auth-brand-content">
         <p className="auth-headline">Your documents. <span>Deeper understanding.</span></p>
         <p className="auth-description">
-          A workspace for research and learning. Bring your PDFs together, explore their ideas,
+          Bring your PDFs together, explore their ideas,
           and see the passages used to answer your questions.
         </p>
         <ul className="auth-capabilities">
@@ -103,11 +103,11 @@ export default function LoginPage() {
     <main className="auth-experience">
       <AuthBrand />
       <section className="auth-form-panel" aria-labelledby="auth-heading">
-        <div className="auth-appearance"><ThemeSelector /></div>
+        <div className="auth-appearance"><ThemeControl /></div>
         <div className="auth-form-content">
           <header className="auth-form-header">
             <h1 id="auth-heading" ref={heading} tabIndex={-1}>{headingText}</h1>
-            <p>{isSignup ? "Start building your research library." : "Log in to your research workspace."}</p>
+            <p>{isSignup ? "Start building your library." : "Log in to your workspace."}</p>
           </header>
 
           {error && <ErrorState>{error}</ErrorState>}
@@ -148,15 +148,23 @@ export default function LoginPage() {
                   aria-describedby={fieldErrors.password ? "password-error" : isSignup ? "password-hint" : undefined}
                   onChange={clearError}
                 />
-                <button
-                  className="auth-password-toggle"
-                  type="button"
+                <IconButton
                   aria-controls="password"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  label={showPassword ? "Hide password" : "Show password"}
                   onClick={() => setShowPassword((visible) => !visible)}
                 >
-                  {showPassword ? "Hide" : "Show"}
-                </button>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                    {showPassword ? (
+                      <path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9 5.5A10.6 10.6 0 0 1 12 5c5.5 0 9.5 7 9.5 7a14.5 14.5 0 0 1-2.6 3.2M6.1 7.1A17 17 0 0 0 2.5 12s4 7 9.5 7a9.5 9.5 0 0 0 4.1-1" />
+                    ) : (
+                      <>
+                        <path d="M2.5 12s4-7 9.5-7 9.5 7 9.5 7-4 7-9.5 7-9.5-7-9.5-7Z" />
+                        <circle cx="12" cy="12" r="2.5" />
+                      </>
+                    )}
+                  </svg>
+                </IconButton>
               </div>
               {fieldErrors.password ? (
                 <p id="password-error" className="auth-field-error" role="alert">{fieldErrors.password}</p>

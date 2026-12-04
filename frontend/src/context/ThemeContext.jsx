@@ -15,19 +15,20 @@ function readPreference() {
 
 export function ThemeProvider({ children }) {
   const [preference, setPreference] = useState(readPreference);
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia(darkPreference).matches);
+  const theme = preference === "system" ? (systemDark ? "dark" : "light") : preference;
 
   useLayoutEffect(() => {
     const system = window.matchMedia(darkPreference);
-    function applyTheme() {
-      document.documentElement.dataset.theme =
-        preference === "system" ? (system.matches ? "dark" : "light") : preference;
-    }
+    const update = () => setSystemDark(system.matches);
+    update();
+    system.addEventListener("change", update);
+    return () => system.removeEventListener("change", update);
+  }, []);
 
-    applyTheme();
-    if (preference !== "system") return;
-    system.addEventListener("change", applyTheme);
-    return () => system.removeEventListener("change", applyTheme);
-  }, [preference]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   useEffect(() => {
     try {
@@ -38,7 +39,7 @@ export function ThemeProvider({ children }) {
   }, [preference]);
 
   return (
-    <ThemeContext.Provider value={{ preference, setPreference }}>
+    <ThemeContext.Provider value={{ preference, setPreference, theme }}>
       {children}
     </ThemeContext.Provider>
   );

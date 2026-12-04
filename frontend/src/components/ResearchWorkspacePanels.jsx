@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
-import ThemeSelector from "./ThemeSelector";
+import AccountFooter from "./AccountFooter";
 import { Button, ErrorState, IconButton, LoadingState } from "./ui";
 
 export function WorkspacePanel({ desktop, open, onClose, id, title, side, children }) {
@@ -15,12 +14,12 @@ export function WorkspacePanel({ desktop, open, onClose, id, title, side, childr
   }, [open, desktop]);
 
   if (desktop) {
-    return <aside id={id} className={`research-panel research-panel--${side}`} aria-label={title}
+    return <aside id={id} className={`research-panel research-panel--${side} scroll-region`} aria-label={title}
       hidden={!open}>{children}</aside>;
   }
 
   return (
-    <dialog ref={dialog} id={id} className={`research-drawer research-drawer--${side}`}
+    <dialog ref={dialog} id={id} className={`research-drawer research-drawer--${side} scroll-region`}
       aria-label={title} onClose={onClose}>
       <div className="research-drawer-header">
         <strong>{title}</strong>
@@ -31,88 +30,84 @@ export function WorkspacePanel({ desktop, open, onClose, id, title, side, childr
   );
 }
 
-export function ResearchNavigation({ collectionId, chat, onNewChat, onOpenChat }) {
-  const { user, logout } = useAuth();
+export function ResearchNavigation({ collectionId, chat, onNewChat, onOpenChat, onDeleteChat }) {
   const { collection, documents, documentError, retryDocuments, readyCount, sessions,
-    sessionId, sessionError, retrySessions, historyLoading, activity, deleteSession } = chat;
+    sessionId, sessionError, retrySessions, historyLoading, activity } = chat;
   return (
     <div className="research-nav">
-      <Link to="/" className="shell-brand" aria-label="InCite research library">
-        <span className="book-mark" aria-hidden="true" />
-        <span className="shell-wordmark">InCite</span>
-      </Link>
+      <div className="research-nav-scroll scroll-region">
+        <Link to="/" className="shell-brand" aria-label="InCite library">
+          <span className="book-mark" aria-hidden="true" />
+          <span className="shell-wordmark">InCite</span>
+        </Link>
 
-      <nav className="research-route-links" aria-label="Research destinations">
-        <Link to="/">‹ Research library</Link>
-      </nav>
+        <nav className="research-route-links" aria-label="Workspace destinations">
+          <Link to="/">Back to library</Link>
+        </nav>
 
-      <div className="research-collection">
-        <h2>{collection?.name ?? "Collection"}</h2>
-        {documents && <p>{readyCount} {readyCount === 1 ? "document" : "documents"} ready</p>}
-      </div>
-
-      <section className="research-sidebar-section" aria-labelledby="research-history-heading">
-        <div className="research-section-heading">
-          <h3 id="research-history-heading">Chats</h3>
-          <Button className="library-primary" onClick={onNewChat} disabled={Boolean(activity)}>New chat</Button>
+        <div className="research-collection">
+          <h2>{collection?.name ?? "Collection"}</h2>
+          {documents && <p>{readyCount} {readyCount === 1 ? "document" : "documents"} ready</p>}
         </div>
-        {sessionError && (
-          <div className="research-panel-error">
-            <ErrorState>Could not load chat history.</ErrorState>
-            <Button onClick={retrySessions}>Retry chats</Button>
+
+        <section className="research-sidebar-section" aria-labelledby="research-history-heading">
+          <div className="research-section-heading">
+            <h3 id="research-history-heading">Chats</h3>
+            <Button id="research-new-chat" className="library-primary" onClick={onNewChat} disabled={Boolean(activity)}>New chat</Button>
           </div>
-        )}
-        {!sessions && !sessionError && <LoadingState>Loading chats…</LoadingState>}
-        {sessions?.length === 0 && !sessionError && <p className="research-muted">No previous chats.</p>}
-        {sessions?.length > 0 && (
-          <ul className="research-session-list">
-            {sessions.map((session) => {
-              const title = session.title || "Untitled chat";
-              return (
-                <li key={session.id} className={session.id === sessionId ? "research-session-active" : undefined}>
-                  <button type="button" className="research-session-title" title={title}
-                    disabled={Boolean(activity)} aria-current={session.id === sessionId ? "true" : undefined}
-                    onClick={() => onOpenChat(session.id)}
-                  >{title}</button>
-                  <IconButton label={`Delete chat: ${title}`} disabled={Boolean(activity) || historyLoading}
-                    onClick={() => deleteSession(session.id)}>×</IconButton>
+          {sessionError && (
+            <div className="research-panel-error">
+              <ErrorState>Could not load chat history.</ErrorState>
+              <Button onClick={retrySessions}>Retry chats</Button>
+            </div>
+          )}
+          {!sessions && !sessionError && <LoadingState>Loading chats…</LoadingState>}
+          {sessions?.length === 0 && !sessionError && <p className="research-muted">No previous chats.</p>}
+          {sessions?.length > 0 && (
+            <ul className="research-session-list">
+              {sessions.map((session) => {
+                const title = session.title || "Untitled chat";
+                return (
+                  <li key={session.id} className={session.id === sessionId ? "research-session-active" : undefined}>
+                    <button type="button" className="research-session-title" title={title}
+                      disabled={Boolean(activity)} aria-current={session.id === sessionId ? "true" : undefined}
+                      onClick={() => onOpenChat(session.id)}
+                    >{title}</button>
+                    <IconButton label={`Delete chat: ${title}`} disabled={Boolean(activity) || historyLoading}
+                      onClick={(event) => onDeleteChat(session, event.currentTarget)}>×</IconButton>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section className="research-sidebar-section" aria-labelledby="research-documents-heading">
+          <div className="research-section-heading">
+            <h3 id="research-documents-heading">Documents</h3>
+          </div>
+          {documentError && (
+            <div className="research-panel-error">
+              <ErrorState>Could not refresh documents.</ErrorState>
+              <Button onClick={retryDocuments}>Retry documents</Button>
+            </div>
+          )}
+          {!documents && !documentError && <LoadingState>Loading documents…</LoadingState>}
+          {documents?.length === 0 && <p className="research-muted">No PDFs in this collection.</p>}
+          {documents?.length > 0 && (
+            <ul className="research-documents">
+              {documents.map((item) => (
+                <li key={item.id}>
+                  <span className="research-document-name">{item.filename}</span>
+                  <span className={`status-badge status-${item.status}`}>{item.status}</span>
                 </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      <section className="research-sidebar-section" aria-labelledby="research-documents-heading">
-        <div className="research-section-heading">
-          <h3 id="research-documents-heading">Documents</h3>
-        </div>
-        {documentError && (
-          <div className="research-panel-error">
-            <ErrorState>Could not refresh documents.</ErrorState>
-            <Button onClick={retryDocuments}>Retry documents</Button>
-          </div>
-        )}
-        {!documents && !documentError && <LoadingState>Loading documents…</LoadingState>}
-        {documents?.length === 0 && <p className="research-muted">No PDFs in this collection.</p>}
-        {documents?.length > 0 && (
-          <ul className="research-documents">
-            {documents.map((item) => (
-              <li key={item.id}>
-                <span className="research-document-name">{item.filename}</span>
-                <span className={`status-badge status-${item.status}`}>{item.status}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <Link className="ui-button" to={`/collections/${collectionId}`}>Manage documents</Link>
-      </section>
-
-      <div className="research-nav-footer">
-        <ThemeSelector />
-        {user?.email && <span className="research-account-email">{user.email}</span>}
-        <Button onClick={logout}>Log out</Button>
+              ))}
+            </ul>
+          )}
+          <Link className="ui-button" to={`/collections/${collectionId}`}>Manage documents</Link>
+        </section>
       </div>
+      <AccountFooter />
     </div>
   );
 }

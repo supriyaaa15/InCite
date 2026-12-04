@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useMatch } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import useCollectionLibrary from "../hooks/useCollectionLibrary";
-import ThemeSelector from "./ThemeSelector";
-import { Button, IconButton } from "./ui";
+import AccountFooter from "./AccountFooter";
+import ThemeControl from "./ThemeControl";
+import { IconButton } from "./ui";
 
 function SidebarContent({ currentLibrary, collections, activeCollectionId, onNavigate, onClose }) {
-  const { user, logout } = useAuth();
-
   return (
     <div className="sidebar-content">
       <div className={onClose ? "mobile-menu-header" : undefined}>
@@ -22,17 +21,17 @@ function SidebarContent({ currentLibrary, collections, activeCollectionId, onNav
           to="/"
           className="sidebar-link"
           aria-current={currentLibrary ? "page" : undefined}
-          title="Research library"
+          title="Library"
           onClick={onNavigate}
         >
           <span className="library-icon" aria-hidden="true" />
-          <span className="sidebar-link-label">Research library</span>
+          <span className="sidebar-link-label">Library</span>
         </Link>
       </nav>
       {collections.length > 0 && (
         <nav className="sidebar-collections" aria-label="Collection shortcuts">
           <h2>Collections</h2>
-          <ul>
+          <ul className="scroll-region">
             {collections.map((collection) => (
               <li key={collection.id}>
                 <Link
@@ -48,13 +47,7 @@ function SidebarContent({ currentLibrary, collections, activeCollectionId, onNav
           </ul>
         </nav>
       )}
-      <div className="sidebar-footer">
-        <ThemeSelector />
-        <div className="sidebar-account">
-          {user?.email && <span>{user.email}</span>}
-          <Button onClick={logout}>Log out</Button>
-        </div>
-      </div>
+      <AccountFooter />
     </div>
   );
 }
@@ -133,14 +126,15 @@ export default function Layout() {
             </IconButton>
           </div>
           <nav className="workspace-breadcrumb" aria-label="Breadcrumb">
-            {isLibrary ? <span aria-current="page">Research library</span> : (
+            {isLibrary ? <span aria-current="page">Library</span> : (
               <>
-                <Link to="/">Research library</Link>
+                <Link to="/">Library</Link>
                 <span aria-hidden="true">/</span>
                 <span aria-current="page">Documents</span>
               </>
             )}
           </nav>
+          <ThemeControl />
         </header>
         <main id="workspace-main" className="workspace-main" tabIndex={-1}><Outlet context={library} /></main>
       </div>

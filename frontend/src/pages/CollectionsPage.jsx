@@ -26,7 +26,7 @@ export default function CollectionsPage() {
   const searchInput = useRef(null);
   const pageHeading = useRef(null);
 
-  useEffect(() => { document.title = "Research library | InCite"; }, []);
+  useEffect(() => { document.title = "Library | InCite"; }, []);
 
   const query = search.trim().toLocaleLowerCase();
   const matches = collections
@@ -67,8 +67,8 @@ export default function CollectionsPage() {
     <div className="library-page">
       <header className="library-heading">
         <div>
-          <h1 ref={pageHeading} tabIndex={-1}>Your research library.</h1>
-          <p>Organize your PDFs into collections and pick up where your research left off.</p>
+          <h1 ref={pageHeading} tabIndex={-1}>Your library.</h1>
+          <p>Organize your PDFs, ask questions, and explore your documents.</p>
         </div>
         {status === "ready" && collections.length > 0 && (
           <button ref={primaryAction} type="button" className="ui-button library-primary"

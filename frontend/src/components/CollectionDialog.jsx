@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, ErrorState } from "./ui";
 
-export default function CollectionDialog({ collection, document, onSubmit, onClose }) {
+export default function CollectionDialog({ collection, document, chatSession, onSubmit, onClose }) {
   const heading = useId();
   const description = useId();
   const inputId = useId();
@@ -12,7 +12,7 @@ export default function CollectionDialog({ collection, document, onSubmit, onClo
   const [submitting, setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState(null);
   const [requestError, setRequestError] = useState(null);
-  const deleting = Boolean(collection || document);
+  const deleting = Boolean(collection || document || chatSession);
 
   useEffect(() => {
     mounted.current = true;
@@ -50,9 +50,9 @@ export default function CollectionDialog({ collection, document, onSubmit, onClo
     }
   }
 
-  const submitText = document ? "Delete document" : deleting ? "Delete collection" : "Create collection";
-  const pendingText = deleting ? "Requesting deletion..." : "Creating collection...";
-  const title = document ? "Delete this document?" : deleting ? "Delete this collection?" : "New collection";
+  const submitText = chatSession ? "Delete chat" : document ? "Delete document" : deleting ? "Delete collection" : "Create collection";
+  const pendingText = chatSession ? "Deleting chat…" : deleting ? "Requesting deletion..." : "Creating collection...";
+  const title = chatSession ? "Delete this chat?" : document ? "Delete this document?" : deleting ? "Delete this collection?" : "New collection";
 
   return (
     <dialog
@@ -64,6 +64,12 @@ export default function CollectionDialog({ collection, document, onSubmit, onClo
       onCancel={(event) => { if (inFlight.current) event.preventDefault(); }}
     >
       <h2 id={heading}>{title}</h2>
+      {chatSession && (
+        <p id={description}>
+          <strong className="library-dialog-filename">{chatSession.title || "Untitled chat"}</strong> and its
+          messages will be deleted. This cannot be undone.
+        </p>
+      )}
       {document && (
         <p id={description}>
           <strong className="library-dialog-filename">{document.filename}</strong> will be removed from this

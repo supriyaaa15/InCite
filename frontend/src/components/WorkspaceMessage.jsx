@@ -7,7 +7,7 @@ export default function WorkspaceMessage({ message, replyNumber, selected, onSho
   const sources = assistant && !failed ? message.citations?.length ?? 0 : 0;
   return (
     <article className={`research-message research-message--${message.role}`} aria-label={assistant ? `InCite reply ${replyNumber}` : "Your message"}>
-      <header className="research-message-header">{assistant ? "InCite" : "You"}</header>
+      {assistant && <header className="research-message-header">InCite</header>}
       {assistant ? (
         <>
           {failed && <p className="research-answer-notice" role="status">Answer unavailable</p>}

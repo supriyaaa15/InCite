@@ -110,16 +110,6 @@
   justify-self: end;
 }
 
-.auth-appearance .theme-selector {
-  grid-template-columns: auto auto;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.auth-appearance select {
-  width: auto;
-}
-
 .auth-form-content {
   align-self: center;
   width: min(100%, 26rem);
@@ -177,26 +167,20 @@
 }
 
 .auth-password-field input {
-  padding-inline-end: 5rem;
+  padding-inline-end: calc(var(--control-size) + var(--space-2));
 }
 
-.auth-password-toggle {
+.auth-password-field .ui-icon-button {
   position: absolute;
   top: 50%;
   inset-inline-end: var(--space-1);
   transform: translateY(-50%);
-  min-width: 3.75rem;
-  min-height: var(--control-size);
-  padding-inline: var(--space-2);
   border: 0;
   border-radius: var(--radius-small);
   background: transparent;
   color: var(--color-primary);
-  font-size: var(--text-small);
-  font-weight: 600;
 }
 
-.auth-password-toggle:hover,
 .auth-mode-switch button:hover:not(:disabled) {
   background: var(--color-selected);
 }

@@ -132,8 +132,7 @@ export default function useWorkspaceChat(token, collectionId) {
   }
 
   async function deleteSession(id) {
-    if (mutation.current || historyLoading) return;
-    if (!window.confirm("Delete this chat? This cannot be undone.")) return;
+    if (mutation.current || historyLoading) throw new Error("Wait for the current chat action to finish.");
     const { signal } = lifetime.current;
     mutation.current = true;
     setActivity("deleting");
@@ -143,8 +142,6 @@ export default function useWorkspaceChat(token, collectionId) {
       if (signal.aborted) return;
       setSessions((current) => (current ?? []).filter((session) => session.id !== id));
       if (id === sessionId) resetConversation();
-    } catch (error) {
-      if (!signal.aborted) setMessageError(`Could not delete this chat. ${error.message}`);
     } finally {
       mutation.current = false;
       if (!signal.aborted) setActivity(null);

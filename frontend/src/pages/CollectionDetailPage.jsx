@@ -210,7 +210,7 @@ function CollectionDocuments({ collectionId, token }) {
       <header className="document-library-header">
         <div>
           <h1>{collection.name}</h1>
-          <p>Manage the PDFs in this collection and open the workspace to research them.</p>
+          <p>Manage your PDFs and open the workspace to ask questions about them.</p>
         </div>
         <div className="document-library-actions">
           <Button onClick={openPicker} disabled={uploading}>Upload PDF</Button>

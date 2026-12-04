@@ -1,18 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import useWorkspaceChat from "../hooks/useWorkspaceChat";
+import useWorkspacePanels from "../hooks/useWorkspacePanels";
+import CollectionDialog from "../components/CollectionDialog";
 import { ResearchNavigation, ResearchSources, WorkspacePanel } from "../components/ResearchWorkspacePanels";
+import ThemeControl from "../components/ThemeControl";
 import WorkspaceMessage from "../components/WorkspaceMessage";
-import { Button, ErrorState, LoadingState } from "../components/ui";
+import WorkspaceResizeHandle from "../components/WorkspaceResizeHandle";
+import { Button, ErrorState, IconButton, LoadingState } from "../components/ui";
 import "../styles/research-workspace.css";
 
 const DESKTOP_QUERY = "(min-width: 72rem)";
+const PANEL_VISIBILITY_KEY = "incite_workspace_panel_visibility";
 const STARTER_QUESTIONS = [
   "What are the main ideas in this collection?",
   "Which methods or approaches do the documents describe?",
   "What limitations do the authors mention?",
 ];
+
+function readPanelVisibility() {
+  try {
+    return JSON.parse(localStorage.getItem(PANEL_VISIBILITY_KEY));
+  } catch {
+    return null;
+  }
+}
 
 function EmptyConversation({ documents, readyCount, canSend, onSend }) {
   if (!documents) {
@@ -25,7 +38,7 @@ function EmptyConversation({ documents, readyCount, canSend, onSend }) {
   return (
     <div className="research-empty">
       <div className="research-empty-mark" aria-hidden="true"><span className="book-mark" /></div>
-      <h2>{readyCount ? "What are you researching?" : "Start with a ready PDF"}</h2>
+      <h2>{readyCount ? "What would you like to explore?" : "Start with a ready PDF"}</h2>
       <p>{readyCount
         ? "Ask a question about your documents and explore the passages that accompany the answer."
         : "Upload a PDF or wait for processing to finish. Existing chats are available in navigation."}</p>
@@ -46,12 +59,27 @@ function ResearchWorkspace({ collectionId, token }) {
     sessions, messages, historyLoading, historyError, activity, sourceIndex, setSourceIndex,
     draft, setDraft, canSend, messageError, send } = chat;
   const [desktop, setDesktop] = useState(() => window.matchMedia(DESKTOP_QUERY).matches);
-  const [showNavigation, setShowNavigation] = useState(true);
-  const [showSources, setShowSources] = useState(true);
+  const [visibility, setVisibility] = useState(readPanelVisibility);
+  const showNavigation = visibility?.navigation !== false;
+  const showSources = visibility?.sources !== false;
   const [drawer, setDrawer] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const drawerTrigger = useRef(null);
+  const deleteTrigger = useRef(null);
   const conversation = useRef(null);
   const workspace = useRef(null);
+  const panels = useWorkspacePanels(workspace, {
+    navigationOpen: desktop && showNavigation,
+    sourcesOpen: desktop && showSources,
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PANEL_VISIBILITY_KEY, JSON.stringify({ navigation: showNavigation, sources: showSources }));
+    } catch {
+      // The controls remain usable without local storage.
+    }
+  }, [showNavigation, showSources]);
 
   useEffect(() => {
     const media = window.matchMedia(DESKTOP_QUERY);
@@ -95,21 +123,34 @@ function ResearchWorkspace({ collectionId, token }) {
   }, [messages, activity]);
 
   function openDrawer(side, trigger) {
-    drawerTrigger.current = trigger;
+    drawerTrigger.current = { side, trigger };
     setDrawer(side);
   }
 
-  function closeDrawer() {
-    setDrawer(null);
-    if (drawerTrigger.current?.isConnected) drawerTrigger.current.focus();
-    drawerTrigger.current = null;
+  function closeDrawer(side, event) {
+    if (event.currentTarget.open) return;
+    setDrawer((current) => current === side ? null : current);
+    const opener = drawerTrigger.current;
+    if (opener?.side === side) {
+      drawerTrigger.current = null;
+      if (opener.trigger.isConnected) opener.trigger.focus();
+    }
   }
 
   function selectSources(index, event) {
     setSourceIndex(index);
-    if (desktop) setShowSources(true);
+    if (desktop) setVisibility({ navigation: showNavigation, sources: true });
     else openDrawer("sources", event.currentTarget);
   }
+
+  useLayoutEffect(() => {
+    const trigger = deleteTrigger.current;
+    if (deleteTarget || activity || !trigger) return;
+    deleteTrigger.current = null;
+    const controls = [trigger, document.getElementById("research-new-chat"),
+      document.getElementById("research-navigation-toggle")];
+    controls.find((control) => control?.isConnected && !control.disabled && control.getClientRects().length)?.focus();
+  }, [deleteTarget, activity]);
 
   const navigationOpen = desktop ? showNavigation : drawer === "navigation";
   const sourcesOpen = desktop ? showSources : drawer === "sources";
@@ -121,40 +162,54 @@ function ResearchWorkspace({ collectionId, token }) {
 
   return (
     <div ref={workspace} className="research-workspace" data-desktop={desktop}
-      data-navigation={desktop && navigationOpen} data-sources={desktop && sourcesOpen}>
-      <WorkspacePanel desktop={desktop} open={navigationOpen} onClose={closeDrawer}
-        id="research-navigation" side="navigation" title="Research navigation">
+      data-navigation={desktop && navigationOpen} data-sources={desktop && sourcesOpen}
+      data-dragging={panels.dragging || undefined}
+      style={{ "--research-navigation-width": `${panels.navigation}px`, "--research-sources-width": `${panels.sources}px` }}>
+      <WorkspacePanel desktop={desktop} open={navigationOpen} onClose={(event) => closeDrawer("navigation", event)}
+        id="research-navigation" side="navigation" title="Workspace navigation">
         <ResearchNavigation collectionId={collectionId} chat={chat} onNewChat={() => {
           if (chat.startNew() && !desktop) setDrawer(null);
         }} onOpenChat={(id) => {
           void chat.openSession(id);
           if (!desktop) setDrawer(null);
+        }} onDeleteChat={(session, trigger) => {
+          deleteTrigger.current = trigger;
+          setDeleteTarget(session);
         }} />
       </WorkspacePanel>
+      {desktop && navigationOpen && (
+        <WorkspaceResizeHandle side="navigation" controls="research-navigation" {...panels.handleProps("navigation")} />
+      )}
 
       <section id="research-conversation" className="research-conversation"
         aria-labelledby="research-conversation-title" tabIndex={-1}>
         <header className="research-conversation-header">
-          <Button className="research-panel-toggle" aria-expanded={navigationOpen} aria-controls="research-navigation"
+          <IconButton id="research-navigation-toggle" aria-expanded={navigationOpen} aria-controls="research-navigation"
             aria-haspopup={desktop ? undefined : "dialog"}
-            aria-label={desktop && navigationOpen ? "Collapse research navigation" : "Open research navigation"}
-            onClick={(event) => desktop ? setShowNavigation((current) => !current) : openDrawer("navigation", event.currentTarget)}>
-            <span className="sidebar-toggle-icon" aria-hidden="true" />
-            <span>Navigation</span>
-          </Button>
+            label={desktop && navigationOpen ? "Collapse workspace navigation" : "Open workspace navigation"}
+            onClick={(event) => desktop
+              ? setVisibility({ navigation: !showNavigation, sources: showSources })
+              : openDrawer("navigation", event.currentTarget)}>
+            <span className="sidebar-toggle-icon" />
+          </IconButton>
           <div className="research-conversation-heading">
-            <p>{collection?.name ?? "Research workspace"}</p>
+            <p>{collection?.name ?? "Workspace"}</p>
             <h1 id="research-conversation-title">{chatTitle}</h1>
           </div>
-          <Button className="research-panel-toggle" aria-expanded={sourcesOpen} aria-controls="research-sources"
-            aria-haspopup={desktop ? undefined : "dialog"}
-            aria-label={desktop && sourcesOpen ? "Collapse sources" : "Open sources"}
-            onClick={(event) => desktop ? setShowSources((current) => !current) : openDrawer("sources", event.currentTarget)}>
-            Sources
-          </Button>
+          <div className="research-header-actions">
+            <IconButton id="research-sources-toggle" aria-expanded={sourcesOpen} aria-controls="research-sources"
+              aria-haspopup={desktop ? undefined : "dialog"}
+              label={desktop && sourcesOpen ? "Collapse sources" : "Open sources"}
+              onClick={(event) => desktop
+                ? setVisibility({ navigation: showNavigation, sources: !showSources })
+                : openDrawer("sources", event.currentTarget)}>
+              <span className="sidebar-toggle-icon sidebar-toggle-icon--right" />
+            </IconButton>
+            <ThemeControl />
+          </div>
         </header>
 
-        <div className="research-conversation-scroll" ref={conversation}>
+        <div className="research-conversation-scroll scroll-region" ref={conversation}>
           <div className="research-thread" role="log" aria-label="Conversation messages">
             {collectionError ? <ErrorState>Could not open this collection. {collectionError}</ErrorState>
               : !collection ? <LoadingState>Loading workspace…</LoadingState> : null}
@@ -215,10 +270,17 @@ function ResearchWorkspace({ collectionId, token }) {
         </footer>
       </section>
 
-      <WorkspacePanel desktop={desktop} open={sourcesOpen} onClose={closeDrawer}
+      {desktop && sourcesOpen && (
+        <WorkspaceResizeHandle side="sources" controls="research-sources" {...panels.handleProps("sources")} />
+      )}
+      <WorkspacePanel desktop={desktop} open={sourcesOpen} onClose={(event) => closeDrawer("sources", event)}
         id="research-sources" side="sources" title="Sources">
         <ResearchSources key={sourceIndex} reply={sourceReply} replyNumber={sourceReplyNumber} />
       </WorkspacePanel>
+      {deleteTarget && (
+        <CollectionDialog chatSession={deleteTarget}
+          onSubmit={() => chat.deleteSession(deleteTarget.id)} onClose={() => setDeleteTarget(null)} />
+      )}
     </div>
   );
 }
