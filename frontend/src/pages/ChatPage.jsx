@@ -64,9 +64,11 @@ function ResearchWorkspace({ collectionId, token }) {
   const showSources = visibility?.sources !== false;
   const [drawer, setDrawer] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [pendingFollowUp, setPendingFollowUp] = useState(null);
   const drawerTrigger = useRef(null);
   const deleteTrigger = useRef(null);
   const conversation = useRef(null);
+  const composerInput = useRef(null);
   const workspace = useRef(null);
   const panels = useWorkspacePanels(workspace, {
     navigationOpen: desktop && showNavigation,
@@ -143,6 +145,28 @@ function ResearchWorkspace({ collectionId, token }) {
     else openDrawer("sources", event.currentTarget);
   }
 
+  function chooseFollowUp(question) {
+    if (!canSend || !question) return;
+    if (draft.trim() && draft !== question) {
+      setPendingFollowUp({ draft, question });
+    } else {
+      setPendingFollowUp(null);
+      setDraft(question);
+    }
+    composerInput.current?.focus();
+  }
+
+  function resolveFollowUp(replace) {
+    if (replace) setDraft(pendingFollowUp.question);
+    setPendingFollowUp(null);
+    composerInput.current?.focus();
+  }
+
+  function submitDraft() {
+    setPendingFollowUp(null);
+    void send(draft.trim());
+  }
+
   useLayoutEffect(() => {
     const trigger = deleteTrigger.current;
     if (deleteTarget || activity || !trigger) return;
@@ -170,7 +194,7 @@ function ResearchWorkspace({ collectionId, token }) {
         <ResearchNavigation collectionId={collectionId} chat={chat} onNewChat={() => {
           if (chat.startNew() && !desktop) setDrawer(null);
         }} onOpenChat={(id) => {
-          void chat.openSession(id);
+          chat.openSession(id);
           if (!desktop) setDrawer(null);
         }} onDeleteChat={(session, trigger) => {
           deleteTrigger.current = trigger;
@@ -217,7 +241,9 @@ function ResearchWorkspace({ collectionId, token }) {
             {historyError && (
               <div className="research-history-error">
                 <ErrorState>Could not load this conversation. {historyError}</ErrorState>
-                <Button onClick={() => chat.openSession(sessionId)}>Retry conversation</Button>
+                {chat.historyUnavailable
+                  ? <Button onClick={chat.startNew}>Start a new chat</Button>
+                  : <Button onClick={chat.retryHistory}>Retry conversation</Button>}
               </div>
             )}
             {collection && !historyLoading && !historyError && messages.length === 0 && (
@@ -228,7 +254,7 @@ function ResearchWorkspace({ collectionId, token }) {
                 replyNumber={message.role === "assistant" ? ++replies : undefined}
                 selected={sourceIndex === index}
                 onShowSources={(event) => selectSources(index, event)}
-                onSend={send} canSend={canSend}
+                onChooseFollowUp={chooseFollowUp} canSend={canSend}
               />
             ))}
             {activity === "sending" && <LoadingState>Preparing an answer…</LoadingState>}
@@ -242,17 +268,29 @@ function ResearchWorkspace({ collectionId, token }) {
           ) : collection && documents && readyCount === 0 && (
             <p className="research-composer-note">A ready PDF is needed to send a message. <Link to={`/collections/${collectionId}`}>Manage documents</Link></p>
           )}
+          {pendingFollowUp && pendingFollowUp.draft === draft && canSend && (
+            <div className="research-draft-choice">
+              <p role="status">Replace your draft with the suggested question?</p>
+              <div>
+                <Button onClick={() => resolveFollowUp(false)}>Keep draft</Button>
+                <Button onClick={() => resolveFollowUp(true)}>Replace draft</Button>
+              </div>
+            </div>
+          )}
           <form className="research-composer-form" aria-busy={activity === "sending"} onSubmit={(event) => {
             event.preventDefault();
-            void send(draft.trim());
+            submitDraft();
           }}>
-            <textarea rows={2} aria-label="Question for this collection"
+            <textarea ref={composerInput} rows={2} aria-label="Question for this collection"
               placeholder="Ask about this collection…" value={draft} disabled={!canSend}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                setPendingFollowUp(null);
+                setDraft(event.target.value);
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
-                  void send(draft.trim());
+                  submitDraft();
                 }
               }}
             />

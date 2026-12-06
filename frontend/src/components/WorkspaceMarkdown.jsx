@@ -57,6 +57,21 @@ function remarkWorkspaceTables() {
   };
 }
 
+function remarkOmitAnswerLabel() {
+  return (tree) => {
+    const [first] = tree.children;
+    if (tree.children.length < 2 || !["heading", "paragraph"].includes(first.type)) return;
+    const [start, suffix] = first.children;
+    if (suffix && (first.children.length !== 2 || suffix.type !== "text" || suffix.value.trim() !== ":")) return;
+    const label = start?.type === "strong" && start.children.length === 1
+      ? start.children[0]
+      : first.type === "heading" ? start : undefined;
+    if (label?.type === "text" && ["answer", "answer:"].includes(label.value.trim().toLowerCase())) {
+      tree.children.shift();
+    }
+  };
+}
+
 const components = {
   table({ node, ...props }) {
     return (
@@ -70,9 +85,10 @@ const components = {
   },
 };
 
-export default function WorkspaceMarkdown({ children }) {
+export default function WorkspaceMarkdown({ children, omitAnswerLabel = false }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkWorkspaceTables]} components={components}>
+    <ReactMarkdown remarkPlugins={omitAnswerLabel ? [remarkOmitAnswerLabel, remarkWorkspaceTables] : [remarkWorkspaceTables]}
+      components={components}>
       {children}
     </ReactMarkdown>
   );

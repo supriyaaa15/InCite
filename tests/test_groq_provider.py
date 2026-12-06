@@ -24,7 +24,10 @@ QA = chat_service.AnswerWithReasoning
 COMPARISON = comparison_service._ComparisonResult
 RECOMMENDATION = comparison_service._RecommendationResult
 RESPONSES = {
-    QA.__name__: {"answer": " Answer. ", "reasoning": " Evidence. ", "follow_up_questions": ["Next?", " next?"]},
+    QA.__name__: {
+        "answer": " Answer. ", "reasoning": " Evidence. ", "has_supported_answer": True,
+        "follow_up_questions": ["Next?", " next?"],
+    },
     COMPARISON.__name__: {"sections": [{"title": "Summary", "content": "Comparison."}], "sources": ["alpha.pdf", "beta.pdf"]},
     RECOMMENDATION.__name__: {"summary": "Recommendation.", "rankings": [
         {"document_name": "alpha.pdf", "rank": 1, "suitability_label": "Concise", "reason": "Evidence."},
@@ -116,19 +119,20 @@ def test_plain_request_and_legacy_timeout(provider_http):
     assert call.timeout == {"connect": None, "read": None, "write": None, "pool": None}
 
 
-@pytest.mark.parametrize(("schema", "legacy_digest"), [
-    (QA, "fa62cbe262925fd996a54e4c8ef773c5892901b5152c373ad2053d5dd802aa75"),
+@pytest.mark.parametrize(("schema", "expected_digest"), [
+    (QA, "10781fb592345163c23a3b6b9d7f8c404bd793101b52fa4e2a5db47de016acf5"),
     (COMPARISON, "a77a99a49e8f3f309fc12c00d64bb9bb7aa96de2ffb131d3d6a801ed0137b0a2"),
     (RECOMMENDATION, "59cbe2e59f2de6457130ba42caf877741231dab965ca9d3ccafdbcfd9a6d10d5"),
 ])
-def test_structured_request_matches_full_legacy_body(provider_http, schema, legacy_digest):
+def test_structured_request_matches_full_expected_body(provider_http, schema, expected_digest):
     result = llm.get_llm(PRIMARY).generate_structured(PROMPT, schema)
     assert result == schema.model_validate(RESPONSES[schema.__name__])
     [call] = provider_http.calls
-    # Fingerprints cover the complete sorted JSON from the old 0.3.2 wrapper,
-    # including tool and property descriptions, defaults, refs, and named choice.
+    # Fingerprint the complete sorted JSON, including tool descriptions and
+    # named choice. QA now uses the follow-up/evidence contract. The other
+    # two fingerprints still match the legacy 0.3.2 wrapper.
     encoded = json.dumps(call.body, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    assert sha256(encoded).hexdigest() == legacy_digest
+    assert sha256(encoded).hexdigest() == expected_digest
 
 
 @pytest.mark.parametrize("arguments", ["{bad", '{"quota": invalid}', ""])
@@ -209,7 +213,7 @@ def test_qa_retry_and_fallback_attempt_order(provider_http, failure, app_delay, 
         return success(request, body)
 
     provider_http.respond.side_effect = reply
-    assert chat_service._invoke_with_fallback(PROMPT) == ("Answer.", "Evidence.", ["Next?"], BACKUP)
+    assert chat_service._invoke_with_fallback(PROMPT) == ("Answer.", "Evidence.", ["Next?"], True, BACKUP)
     expected = sdk_attempts(PRIMARY)
     if app_delay:
         expected += sdk_attempts(PRIMARY)
@@ -257,7 +261,7 @@ def test_qa_tries_same_model_as_plain_text(provider_http, response_kind):
         return tool_reply(tool_arguments(QA.__name__, arguments))
 
     provider_http.respond.side_effect = reply
-    assert chat_service._invoke_with_fallback(PROMPT) == ("Plain answer.", "", [], PRIMARY)
+    assert chat_service._invoke_with_fallback(PROMPT) == ("Plain answer.", "", [], False, PRIMARY)
     assert attempts(provider_http) == [(PRIMARY, True, 0), (PRIMARY, False, 0)]
 
 
@@ -270,6 +274,41 @@ def test_qa_moves_to_backup_after_blank_plain_response(provider_http):
     provider_http.respond.side_effect = reply
     assert chat_service._invoke_with_fallback(PROMPT)[-1] == BACKUP
     assert attempts(provider_http) == [(PRIMARY, True, 0), (PRIMARY, False, 0), (BACKUP, True, 0)]
+
+
+@pytest.mark.parametrize("fence", ["", "```JSON", "``` json", "```"])
+@pytest.mark.parametrize("plain_fallback", [False, True])
+def test_qa_decodes_content_envelopes_without_exposing_json(provider_http, fence, plain_fallback):
+    payload = json.dumps({"answer": "Could you clarify which document?", "has_supported_answer": False,
+                          "follow_up_questions": ["Which section should we review?"]}, indent=2)
+    content = f"{fence}\r\n{payload}\r\n```" if fence else payload
+
+    def reply(_request, body):
+        return text_reply("No tool was returned." if plain_fallback and "tools" in body else content)
+
+    provider_http.respond.side_effect = reply
+    assert chat_service._invoke_with_fallback(PROMPT) == ("Could you clarify which document?", "", [], False, PRIMARY)
+    assert attempts(provider_http) == ([(PRIMARY, True, 0), (PRIMARY, False, 0)] if plain_fallback else [(PRIMARY, True, 0)])
+
+
+@pytest.mark.parametrize("content", [
+    '{"answer":"Which passage?", "has_supported_answer":',
+    '{"answer":"Which passage?", "has_supported_answer":false, "has_supported_answer":true}',
+    '{"answer":{"unexpected":"shape"}, "has_supported_answer":true}',
+    'Here is the response:\n{"answer":"Which passage?","has_supported_answer":false}',
+    '```json\n{unfinished\n```',
+])
+def test_malformed_envelopes_never_become_plain_answers(provider_http, content):
+    provider_http.respond.side_effect = lambda *_: text_reply(content)
+    assert chat_service._invoke_with_fallback(PROMPT) == (None, "", [], False, "")
+
+
+def test_tool_answer_markdown_with_json_example_is_preserved(provider_http):
+    answer = 'The documented response is:\n\n```json\n{"answer":"Stored example","has_supported_answer":false}\n```'
+    provider_http.respond.side_effect = lambda *_: tool_reply(tool_arguments(QA.__name__, json.dumps({
+        "answer": answer, "has_supported_answer": True,
+    })))
+    assert chat_service._invoke_with_fallback(PROMPT) == (answer, "", [], True, PRIMARY)
 
 
 def test_comparison_advances_after_missing_tool(provider_http):

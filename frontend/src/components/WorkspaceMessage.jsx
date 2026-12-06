@@ -1,22 +1,22 @@
 import WorkspaceMarkdown from "./WorkspaceMarkdown";
 import { Button } from "./ui";
 
-export default function WorkspaceMessage({ message, replyNumber, selected, onShowSources, onSend, canSend }) {
+export default function WorkspaceMessage({ message, replyNumber, selected, onShowSources, onChooseFollowUp, canSend }) {
   const assistant = message.role === "assistant";
   const failed = message.confidence === "error";
+  const insufficient = message.confidence === "none";
   const sources = assistant && !failed ? message.citations?.length ?? 0 : 0;
   return (
     <article className={`research-message research-message--${message.role}`} aria-label={assistant ? `InCite reply ${replyNumber}` : "Your message"}>
-      {assistant && <header className="research-message-header">InCite</header>}
       {assistant ? (
         <>
           {failed && <p className="research-answer-notice" role="status">Answer unavailable</p>}
-          {message.confidence === "none" && <p className="research-answer-notice">Insufficient document evidence</p>}
-          <div className="markdown-body"><WorkspaceMarkdown>{message.content}</WorkspaceMarkdown></div>
+          {insufficient && <p className="research-answer-notice">Insufficient document evidence</p>}
+          <div className="markdown-body"><WorkspaceMarkdown omitAnswerLabel>{message.content}</WorkspaceMarkdown></div>
         </>
       ) : <p className="research-user-content">{message.content}</p>}
 
-      {message.reasoning && <p className="chat-reasoning">{message.reasoning}</p>}
+      {(failed || insufficient) && message.reasoning && <p className="chat-reasoning">{message.reasoning}</p>}
 
       {assistant && Boolean(message.recommended_documents?.length) && (
         <section className="recommendations-section" aria-label="Document recommendations">
@@ -57,16 +57,20 @@ export default function WorkspaceMessage({ message, replyNumber, selected, onSho
         </Button>
       )}
 
-      {assistant && !failed && Boolean(message.follow_up_questions?.length) && (
-        <div className="suggestions-section">
-          <span className="suggestions-label">Suggested questions</span>
-          <div className="suggestions-chips">
+      {assistant && !message.is_conversational && !failed && !insufficient && Boolean(message.follow_up_questions?.length) && (
+        <section className="research-follow-ups" aria-label="Explore further">
+          <h3>Explore further</h3>
+          <ul>
             {message.follow_up_questions.map((question, index) => (
-              <button className="suggestion-chip" type="button" key={index} disabled={!canSend}
-                onClick={() => onSend(question.trim())}>{question}</button>
+              <li key={index}>
+                <Button className="research-follow-up" disabled={!canSend} onClick={() => onChooseFollowUp(question.trim())}>
+                  <span>{question}</span>
+                  <span aria-hidden="true">↗</span>
+                </Button>
+              </li>
             ))}
-          </div>
-        </div>
+          </ul>
+        </section>
       )}
     </article>
   );

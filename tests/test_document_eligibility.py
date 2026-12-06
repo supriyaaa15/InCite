@@ -257,7 +257,7 @@ class TestDocumentEligibility(unittest.TestCase):
         self.second.page_content = "The marker is stored in the cabinet."
         self.second.metadata["page_number"] = 7
         self.vector_candidates(self.deleted, self.foreign, self.ready, self.second)
-        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], "test")) as provider:
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, "test")) as provider:
             result = self.chat("What color is the marker?")
         prompt = provider.call_args.args[0]
         self.assertIn("[Page 3, ready.pdf]\nFixture overview. The marker is blue.", prompt)
@@ -278,7 +278,7 @@ class TestDocumentEligibility(unittest.TestCase):
         provider.assert_not_called()
         self.assertEqual(result[1], chat_service._no_confidence_answer()[0])
         self.assertEqual(result[3], [])
-        self.assertEqual(result[4], "none")
+        self.assertIsNone(result[4])
 
     def test_qa_provider_failure_reports_error_without_citation_cards(self):
         self.vector_candidates(self.ready)
@@ -306,7 +306,7 @@ class TestDocumentEligibility(unittest.TestCase):
                 self.assertEqual(provider.generate_structured.call_count, 2)
                 self.assertEqual(provider.generate_text.call_count, plain_attempts)
                 self.assertEqual(answer, "The AI service is temporarily unavailable. Please try again later.")
-                self.assertEqual(reasoning, "No answer could be generated.")
+                self.assertEqual(reasoning, "")
                 self.assertEqual(confidence, "error")
                 self.assertEqual(followups, [])
                 self.assertEqual(citations, [])
@@ -320,7 +320,7 @@ class TestDocumentEligibility(unittest.TestCase):
         unsupported = "The marker is red. [Page 99, unrelated.pdf]"
         provider = Mock()
         provider.generate_structured.return_value = chat_service.AnswerWithReasoning(
-            answer=unsupported, reasoning="Fixture",
+            answer=unsupported, reasoning="Fixture", has_supported_answer=True,
         )
         with patch.object(chat_service, "get_llm", return_value=provider):
             result = self.chat("What color is the marker?")
@@ -355,7 +355,7 @@ class TestDocumentEligibility(unittest.TestCase):
         )
         self.vector_candidates(*unavailable, self.ready, self.second)
         response = SimpleNamespace(summary="Summary", rankings=[], sections=[], follow_up_questions=[])
-        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], "test")) as qa, \
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, "test")) as qa, \
              patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=response) as other:
             self.chat("What is covered?", session_id=session_id)
             self.chat("Compare ready.pdf and another.pdf", session_id=session_id)
@@ -377,20 +377,69 @@ class TestDocumentEligibility(unittest.TestCase):
         session_id = self.save_history(
             *((MessageRole.user, question) for question in user_questions),
             (MessageRole.assistant, prior_answer),
+            (MessageRole.user, "THANKS A LOT!"),
+            (MessageRole.user, "hello whatsup"),
+            (MessageRole.user, "What can InCite do?"),
         )
         self.save_history((MessageRole.user, "Unrelated session question"))
         self.vector_candidates(self.ready)
-        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Follow-up answer", "Sources", [], "test")) as provider:
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Follow-up answer", "Sources", [], True, "test")) as provider:
             result = self.chat("When should I use it?", session_id=session_id)
         self.assertEqual(result[1], "Follow-up answer")
         prompt = provider.call_args.args[0]
         positions = [prompt.index(question) for question in user_questions[1:]]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(prompt.count("When should I use it?"), 1)
-        for excluded in (user_questions[0], prior_answer, "Unrelated session question"):
+        social = ["THANKS A LOT!", "hello whatsup", "What can InCite do?"]
+        for excluded in (user_questions[0], prior_answer, "Unrelated session question", *social):
             self.assertNotIn(excluded, prompt)
         display_history = chat_service.list_messages(self.db, self.user_id, session_id)
-        self.assertEqual([message.content for message in display_history], [*user_questions, prior_answer])
+        self.assertEqual([message.content for message in display_history], [*user_questions, prior_answer, *social])
+
+    def test_followup_reads_at_most_thirty_prior_user_messages(self):
+        outside_window = "Out of window research request"
+        session_id = self.save_history(
+            (MessageRole.user, outside_window),
+            *[(MessageRole.user, "Hi!") for _ in range(30)],
+        )
+        self.vector_candidates(self.ready)
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, "test")) as provider:
+            self.chat("Explain it further", session_id=session_id)
+        prompt = provider.call_args.args[0]
+        self.assertNotIn(outside_window, prompt)
+        self.assertNotIn("Earlier user messages:", prompt)
+        self.assertIn("Explain it further", prompt)
+
+    def test_greeting_with_document_question_still_uses_fresh_evidence(self):
+        message = "Hi, explain Bitcoin mining"
+        self.vector_candidates(self.ready)
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, "test")) as provider:
+            result = self.chat(message)
+        self.assertFalse(result[-1])
+        self.assertTrue(result[3])
+        self.assertIn(message, provider.call_args.args[0])
+
+    def test_followups_exclude_current_and_prior_questions_before_limiting_to_three(self):
+        old = "What does the document cover?"
+        current = "How does the procedure work?"
+        session_id = self.save_history(
+            (MessageRole.user, old),
+            *((MessageRole.user, f"Additional context {i}") for i in range(4)),
+        )
+        self.vector_candidates(self.ready)
+        provider = Mock()
+        provider.generate_structured.return_value = chat_service.AnswerWithReasoning(
+            answer="Here are the documented steps.", reasoning="", has_supported_answer=True,
+            follow_up_questions=[old.upper(), current[:-1] + " ?", "What comes first?",
+                                 " WHAT COMES FIRST? ", "What is measured?", "What comes next?", "What is last?"],
+        )
+        with patch.object(chat_service, "get_llm", return_value=provider):
+            result = self.chat(current, session_id=session_id)
+        self.assertEqual(result[5], ["What comes first?", "What is measured?", "What comes next?"])
+        prompt = provider.generate_structured.call_args.args[0]
+        self.assertIn("follow_up_questions field only", prompt)
+        self.assertNotIn(old, prompt)
+        provider.generate_text.assert_not_called()
 
     def test_comparison_followup_can_use_document_names_from_prior_user_message(self):
         session_id = self.save_history(

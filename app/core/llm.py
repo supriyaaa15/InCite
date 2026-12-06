@@ -1,6 +1,7 @@
 from functools import lru_cache
 import json
 import os
+import re
 from typing import TypeVar
 
 from groq import APIStatusError, APITimeoutError, Groq
@@ -14,7 +15,50 @@ ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
 
 class StructuredResponseError(ValueError):
-    """The response contained tool calls without usable arguments."""
+    """The provider returned a structured response without usable data."""
+
+
+_JSON_FENCE = re.compile(r"(`{3,})[ \t]*(?:json)?[ \t]*\r?\n(.*?)\r?\n\1[ \t]*", re.IGNORECASE | re.DOTALL)
+
+
+def _decode_json(text: str):
+    candidate = text.strip().lstrip("\ufeff").strip()
+    fence = _JSON_FENCE.fullmatch(candidate)
+    if fence:
+        candidate = fence[2]
+
+    def unique_object(pairs):
+        value = {}
+        for key, entry in pairs:
+            if key in value:
+                raise ValueError("Duplicate JSON field.")
+            value[key] = entry
+        return value
+
+    return json.loads(candidate, strict=False, object_pairs_hook=unique_object)
+
+
+def parse_structured_content(text: str, schema: type[ResponseModel]) -> ResponseModel | None:
+    """Read a complete JSON envelope in message content, separate from answer Markdown."""
+    text = text.strip().lstrip("\ufeff").strip()
+    fields = "|".join(re.escape(name) for name in schema.model_fields)
+    key = re.compile(rf"(?<!\w)(?:[\"'](?:{fields})[\"']|(?:{fields}))\s*:")
+    has_envelope_keys = bool(
+        (text.startswith(('"', "'")) and key.match(text))
+        or (("{" in text or text.startswith("```")) and key.search(text))
+    )
+    looks_like_json = text.startswith("{") or bool(re.match(r"`{3,}[ \t]*json\b", text, re.IGNORECASE))
+    if not (has_envelope_keys or looks_like_json):
+        return None
+    try:
+        result = _decode_json(text)
+        if isinstance(result, dict) and schema.model_fields.keys() & result.keys():
+            return schema.model_validate(result)
+        if has_envelope_keys:
+            raise ValueError("Expected a response object.")
+        return None
+    except (ValueError, RecursionError):
+        raise StructuredResponseError("The provider returned an invalid response envelope.") from None
 
 
 def _tool_definition(schema: type[BaseModel]) -> dict:
@@ -60,13 +104,13 @@ class GroqProvider:
             prompt, tools=[tool], tool_choice={"type": "function", "function": {"name": name}},
         )
         if not message.tool_calls:
-            return None
+            return parse_structured_content(message.content or "", schema)
 
         # The old parser chose the first decodable call, then validated its schema.
         for call in message.tool_calls:
             try:
-                arguments = json.loads(call.function.arguments, strict=False)
-            except (AttributeError, TypeError, json.JSONDecodeError):
+                arguments = _decode_json(call.function.arguments)
+            except (AttributeError, TypeError, ValueError, RecursionError):
                 continue
             if call.function.name != name:
                 raise StructuredResponseError("Groq returned an unexpected response tool.")

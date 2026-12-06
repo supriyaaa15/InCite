@@ -35,16 +35,15 @@ class ChatResponse(BaseModel):
     message: str
     reasoning: str
     citations: list[Citation]
-    # None for RECOMMEND and COMPARE responses — those don't use retrieval
-    # similarity scoring, so the existing "none"|"low"|"medium"|"high"|"error"
-    # vocabulary doesn't apply.  None is falsy in JS so the frontend badge
-    # renders correctly without any code change.
+    # Retrieval confidence only applies to supported QA answers.
+    # "error" is a generation status for the workspace's failure state.
     confidence: str | None = None
     follow_up_questions: list[str] = []
     # Populated only for RECOMMEND responses
     recommended_documents: list[RecommendedDocument] = []
     # Populated only for COMPARE responses
     comparison_sections: list[ComparisonSection] = []
+    is_conversational: bool = False
 
 
 class ChatSessionResponse(BaseModel):

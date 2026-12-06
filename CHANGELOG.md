@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Chat
+
+- Standalone greetings, thanks, farewells, and InCite capability questions use short built-in replies to avoid unnecessary document search and model calls. Substantive requests still use document retrieval.
+- Workspace replies begin with the answer and keep source details in the Sources panel. Explore further suggestions use structured response data, fill an editable draft, and ask before replacing existing text. Suggestions are available with the current reply and are not stored in chat history.
+- The workspace URL identifies the active chat, so refreshing restores its saved messages and source cards. New chat still opens an empty conversation.
+- Chat validates structured Q&A replies before displaying them. Clarifications, insufficient-evidence replies, and failed generations have no citation cards. Retrieval diagnostics remain available internally. The model's support flag does not verify individual claims.
+
 ### Account settings
 
 - Added signup names and shared Profile and Security settings for the library and workspace. Existing accounts can continue with their email as the account label and add their name later.

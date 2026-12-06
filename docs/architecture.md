@@ -75,7 +75,9 @@ Hybrid modes search independent vector and BM25 pools. PostgreSQL checks candida
 
 QA, comparison, and recommendation use the same eligibility checks. QA filters evidence by citation score and returns source filenames, page numbers, excerpts, and scores. Comparison and recommendation return their own structured fields. The provider sends a single user-message prompt through the official Groq SDK and validates named tool arguments with Pydantic. Services choose the fallback model order. See [ADR 005](decisions/005-native-groq-provider.md).
 
-Prompts use fresh evidence for document claims. Up to three earlier user messages help interpret the request. Stored assistant replies remain available in the authorized transcript and are excluded from new prompts. Empty eligible evidence yields the shared insufficient-context response without a Groq call.
+After collection and session authorization, a small whole-message allowlist answers standalone greetings, thanks, farewells, and InCite capability questions with fixed text. Both turns are saved in chat history. These replies use no retrieval or provider, create no retrieval log, and return no sources or suggestions. The response sets `is_conversational` so the workspace leaves the previous source selection in place. The composer still requires a ready PDF.
+
+Prompts use fresh evidence for document claims. The service reads up to 30 earlier user messages and keeps the latest three substantive messages in chronological order. Recognized conversational turns and all assistant replies remain available in the authorized transcript and are excluded from prompts. Empty eligible evidence yields the shared insufficient-context response without a Groq call.
 
 ## Deletion and recovery
 

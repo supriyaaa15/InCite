@@ -679,3 +679,120 @@ Only the app container was recreated. The original database container and
 the PostgreSQL, upload, and Chroma mounts were retained. The health check and
 both new routes were verified against the running app. A manual check confirmed
 that saving a profile name worked through Account settings.
+
+## Standalone conversational messages
+
+A fixed whole-message allowlist handles greetings, thanks, farewells, and
+questions about InCite's document features after the existing authorization
+checks. This avoids running retrieval or generation for these requests.
+Both turns are saved without a retrieval log. The workspace uses
+`is_conversational` to keep the earlier sources selected for these replies.
+Failed and citation-free research responses keep their existing behavior.
+
+For research requests, prompt history now keeps up to three substantive user
+turns from the latest 30 previous user messages. Conversational turns and
+assistant replies are still visible in chat history. Document questions,
+mixed greetings and document requests, and contextual follow-ups still
+use fresh eligible evidence.
+
+Verification passed with 97 focused unit tests and 18 integration tests
+against disposable PostgreSQL and Chroma. The integration run used mocked
+providers. The production frontend build and mocked Chrome checks passed
+for source selection, a failed reply, and a workspace without a ready PDF.
+
+## Research reply presentation
+
+The generic Answer heading came from the model's Markdown. The QA prompt
+now asks for a direct opening, and the workspace suppresses only an
+isolated, generic opening label when rendering an answer. This also handles
+saved answers without editing the transcript. Descriptive headings and
+structured comparison sections still render. Assistant authorship remains
+available through each reply's accessible name.
+
+The attribution paragraph came through the separate reasoning response
+field, including a fallback derived from citation metadata. For successful
+answers, the workspace presents that provenance through the source-count
+button and Sources panel. The API field and citation metadata are retained.
+
+Explore further rows fill and focus the composer. An existing draft remains
+in place unless the user chooses to replace it. Sending still uses the
+normal composer action.
+
+Follow-up formatting now makes the structured field optional and separate
+from answer Markdown. A clearly labeled trailing numbered question list
+can be recovered when a structured QA response reports sufficient evidence.
+Malformed suggestion fields leave the answer usable. Plain-text fallbacks
+and insufficient-evidence responses offer no suggestions. The server removes
+exact repeats of the current question and questions in its 30-message
+lookback. The normalizer leaves ambiguous Markdown and existing stored
+transcripts intact. Suggestions are returned with the live chat response
+and are not persisted or restored when history reloads. The model's
+reported evidence status controls suggestions and does not verify claims.
+
+The presentation pass ran 60 focused backend tests and mocked browser
+checks for the source panel, Markdown, and draft protection. Structured
+follow-up verification passed with 107 focused unit tests and 15
+disposable PostgreSQL/Chroma integration tests, including three successive
+research questions. Mocked Chrome checks covered saved messages, keyboard
+activation, draft protection, and mobile layouts. The production build
+and whitespace checks passed.
+
+### Casual greetings and session restoration
+
+The conversational allowlist now accepts casual greetings and complete
+combinations of recognized phrases. A recognized opening with unrecognized
+text still takes the research path. The same matcher filters prompt history.
+
+Each collection workspace uses a `session` query parameter for its selected
+chat. The client checks the existing authorized session list for collection
+membership before loading messages. New chat uses a URL without a session
+parameter. A successful first reply adds the session ID and keeps the
+in-memory reply, avoiding a second history request. A refresh loads the saved
+messages and citations for that session. Drafts and current-turn suggestions
+remain in memory.
+
+The browser regression uses a synthetic API. Build the frontend with
+`VITE_API_BASE_URL=/api`, then run `node tests/workspace-session.mjs` from
+the frontend directory with Node's WebSocket support and local Chrome.
+
+### Structured responses and citation eligibility
+
+Manual testing surfaced two independent gaps. The provider adapter expected
+tool calls and could pass a JSON response envelope through the plain-text
+fallback. Chat then attached excerpts whenever a model returned text,
+including a clarification or a response that explicitly reported insufficient
+evidence.
+
+The adapter now validates complete response envelopes from tool arguments
+or message content, including a standalone JSON fence. Invalid or ambiguous
+envelopes use the existing fallback chain. If the chain produces no usable
+answer, the workspace receives the neutral failure message. Answer Markdown
+inside a validated envelope is kept as content, including JSON examples.
+
+Before returning or saving new QA replies, chat publishes citations only
+when validated output explicitly reports a supported answer and eligible
+evidence was supplied. Clarifications, unverified plain prose, and
+insufficient-evidence replies clear citations, suggestions, attribution, and
+retrieval confidence. Provider failures retain the existing error status.
+Comparisons and recommendations keep their existing sections and cards.
+The internal retrieval log retains the retrieved chunk IDs and scores even
+when the reply exposes no citations. The support flag helps govern
+presentation and does not verify individual claims. Historical rows were
+left intact.
+
+Standalone variants such as `yo`, `how r u`, and `wassup` now use the local
+conversational router. Mixed messages still require a full phrase match to
+bypass retrieval.
+
+Verification passed with 157 focused unit tests, 26 disposable PostgreSQL
+and Chroma integration tests, the production build, the mocked Chrome chat
+restoration test, and the whitespace check. Mocked provider cases covered
+bare and fenced JSON, malformed envelopes, and plain-text clarification.
+The integration tests verified both the API and the saved transcript for
+supported and unsupported replies. No live provider calls were used.
+
+Final manual review confirmed standalone conversational replies,
+insufficient-evidence handling, and normal research responses. A chat can
+be restored from its URL once the first response returns its session ID.
+Supported Q&A replies can still show all eligible passages sent to the
+model. Selecting passages that support specific claims remains separate work.

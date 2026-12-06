@@ -360,7 +360,7 @@
 }
 
 .research-message--assistant {
-  padding-block: var(--space-2) var(--space-5);
+  padding-block: 0 var(--space-5);
   border-block-end: var(--border-width) solid var(--color-border);
 }
 
@@ -372,13 +372,6 @@
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-panel);
   background: var(--color-selected);
-}
-
-.research-message-header {
-  margin: 0 0 var(--space-2);
-  color: var(--color-primary);
-  font-size: var(--text-small);
-  font-weight: 600;
 }
 
 .research-user-content {
@@ -490,6 +483,69 @@
   background: var(--color-selected);
   color: var(--color-primary);
   font-weight: 600;
+}
+
+.research-follow-ups {
+  margin-block-start: var(--space-5);
+  padding-block-start: var(--space-3);
+  border-block-start: var(--border-width) solid var(--color-border);
+}
+
+.research-follow-ups h3 {
+  margin-block-end: var(--space-2);
+  color: var(--color-muted);
+  font: 600 var(--text-small) var(--font-body);
+}
+
+.research-follow-ups ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.research-follow-up.ui-button {
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--control-size);
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-primary);
+  font-size: var(--text-small);
+  line-height: var(--line-body);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.research-follow-up span[aria-hidden] {
+  flex: none;
+  color: var(--color-muted);
+}
+
+.research-draft-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block-end: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-background);
+  font-size: var(--text-small);
+}
+
+.research-draft-choice p {
+  margin: 0;
+}
+
+.research-draft-choice > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
 }
 
 .research-composer {

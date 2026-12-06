@@ -2,15 +2,17 @@ import enum
 import time
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.llm import get_llm, is_quota_error, is_transient_error
+from app.core.llm import get_llm, is_quota_error, is_transient_error, parse_structured_content
 from app.models.chat import ChatSession, MessageRole
 from app.models.document import DocumentStatus
 from app.repositories import chat_repository, document_repository, query_log_repository
 from app.services import collection_service, comparison_service, retrieval_service
+from app.services.conversational_intent import conversational_reply
+from app.services.follow_up_questions import questions_already_in_answer, separate_follow_up_section, unique_questions
 
 import logging
 
@@ -34,40 +36,38 @@ class SessionCollectionMismatchError(Exception):
 
 # The schema docstring is part of the existing tool description sent to Groq.
 class AnswerWithReasoning(BaseModel):
-    """
-    Schema for structured LLM output.  Passed to with_structured_output()
-    (Day 14-15) — LangChain handles the JSON-mode request, schema
-    enforcement, and parsing that Day 12-13 did by hand with
-    response_mime_type + json.loads. This is the actual "what does
-    LangChain abstract" answer for this project: about 30 lines of manual
-    JSON handling collapsed into one method call.
+    """Document-grounded answer with optional questions in a separate field."""
 
-    follow_up_questions was added (Day 33 refactor) to collapse what was
-    previously a separate second LLM call into the same structured
-    response.  The field is optional with an empty-list default so that:
-    - existing callers that don't read it are unaffected
-    - the plain-text fallback path in _try_model can return [] without
-      breaking the schema contract
-    - a model that omits or misformats the field degrades gracefully to
-      no suggestions rather than crashing
-    """
-
-    answer: str = Field(description="The answer to the question, reasoned from the given context.")
+    answer: str = Field(description="The answer Markdown grounded in the given context. Keep follow-up suggestions out of this field.")
     reasoning: str = Field(
+        default="",
         description="One short sentence naming which page(s) and document(s) "
         "the answer draws from and what they cover."
+    )
+    has_supported_answer: bool = Field(
+        default=False, description="True only if the response answers the question with the supplied evidence. False for an insufficient-evidence response."
     )
     follow_up_questions: list[str] = Field(
         default_factory=list,
         description=(
-            "Exactly 3 concise follow-up questions that help the user explore the documents further. "
+            "Zero to three concise follow-up questions in this field only. "
             "Ground every question strictly in the retrieved context — do not hallucinate topics. "
             "Prefer questions that encourage deeper understanding, comparisons between concepts, "
             "summaries of related sections, or practical applications of what was discussed. "
-            "Avoid repeating the user's question and avoid generic questions like 'Tell me more'. "
-            "Return an empty list if no meaningful grounded questions can be generated."
+            "Avoid repeating any current or earlier user question. "
+            "Return an empty list on insufficient evidence or when exploration would not help."
         ),
     )
+
+    @field_validator("follow_up_questions", mode="before")
+    @classmethod
+    def keep_question_strings(cls, value):
+        return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+    @field_validator("has_supported_answer", mode="before")
+    @classmethod
+    def require_explicit_support(cls, value):
+        return value is True
 
 
 def get_owned_session(db: Session, user_id: uuid.UUID, session_id: uuid.UUID) -> ChatSession:
@@ -91,7 +91,7 @@ def delete_session(db: Session, user_id: uuid.UUID, session_id: uuid.UUID) -> No
     chat_repository.delete_session(db, session)
 
 
-def _try_model(model_name: str, prompt: str) -> tuple[str, str, list[str]]:
+def _try_model(model_name: str, prompt: str) -> tuple[str, str, list[str], bool]:
     """
     One attempt against one model. Tries structured output first; if that
     fails to parse (not necessarily an API error — could just be the
@@ -99,59 +99,41 @@ def _try_model(model_name: str, prompt: str) -> tuple[str, str, list[str]]:
     same model before giving up on it. Whatever exception surfaces here
     is what _invoke_with_fallback classifies as quota/transient/other.
 
-    Returns (answer, reasoning, follow_up_questions).
-    follow_up_questions is [] on the plain-text fallback path — there's
-    no reliable way to extract a list from unstructured text, so we
-    degrade gracefully to no suggestions rather than parsing heuristically.
+    Plain prose has no support status and returns no suggestions.
     """
     llm = get_llm(model_name)
     try:
         result = llm.generate_structured(prompt, AnswerWithReasoning)
-        if result is None:
-            raise ValueError("model returned no response tool")
-        answer = result.answer.strip()
-        reasoning = result.reasoning.strip()
-        if not answer:
-            raise ValueError("model returned an empty answer")
-        follow_up_questions = _validate_followups(result.follow_up_questions)
-        return answer, reasoning, follow_up_questions
     except Exception as structured_error:
         if is_quota_error(structured_error) or is_transient_error(structured_error):
             raise  # a real API problem — let the fallback chain handle it, don't mask it with a retry
+        result = None
+
+    if result is None or not result.answer.strip():
         content = llm.generate_text(prompt).strip()
-        if not content:
-            raise ValueError("model returned an empty response")
-        return content, "", []  # no structured reasoning or follow-ups from a plain call
+        result = parse_structured_content(content, AnswerWithReasoning)
+        if result is None and content:
+            content, _ = separate_follow_up_section(content)
+            return content, "", [], False
+
+    if result is None or not result.answer.strip():
+        raise ValueError("Model returned an empty response.")
+    answer, embedded = separate_follow_up_section(result.answer.strip())
+    follow_up_questions = (
+        unique_questions([*result.follow_up_questions, *embedded], exclude=questions_already_in_answer(answer))
+        if result.has_supported_answer else []
+    )
+    return answer, result.reasoning.strip(), follow_up_questions, result.has_supported_answer
 
 
-def _validate_followups(raw: list[str]) -> list[str]:
-    """
-    Normalise the follow_up_questions list returned by the structured LLM
-    call: strip whitespace, discard empty strings, deduplicate (preserving
-    order), cap at 3.  Never raises — called from _try_model where any
-    exception surfaces to the fallback chain.
-    """
-    seen: set[str] = set()
-    result: list[str] = []
-    for q in raw:
-        q = q.strip()
-        if not q:
-            continue
-        lower = q.lower()
-        if lower not in seen:
-            seen.add(lower)
-            result.append(q)
-    return result[:3]
-
-
-def _invoke_with_fallback(prompt: str) -> tuple[str | None, str | None, list[str], str]:
+def _invoke_with_fallback(prompt: str) -> tuple[str | None, str, list[str], bool, str]:
     """
     Tries LLM_MODEL first, then each of LLM_FALLBACK_MODELS in order.
     One retry per model for transient errors (503, timeout) with a short
     backoff; quota errors (429/RESOURCE_EXHAUSTED) skip straight to the
     next model, since retrying the same exhausted model can't help.
 
-    Returns (answer, reasoning, follow_up_questions, model_used).
+    Returns (answer, reasoning, follow_up_questions, supported, model_used).
     answer is None only if every model in the chain failed — the caller
     is responsible for turning that into a user-facing message, this
     function never raises for an exhausted chain.
@@ -165,10 +147,9 @@ def _invoke_with_fallback(prompt: str) -> tuple[str | None, str | None, list[str
         logger.warning(f"Trying model: {model_name}")
         for attempt in range(2):
             try:
-                answer, reasoning, follow_up_questions = _try_model(model_name, prompt)
-                return answer, reasoning, follow_up_questions, model_name
+                return (*_try_model(model_name, prompt), model_name)
             except Exception as e:
-                logger.warning(f"{model_name} failed: {e}")
+                logger.warning("%s failed: %s", model_name, type(e).__name__)
                 if is_quota_error(e):
                     break  # this model is exhausted — no point retrying, try the next one
                 if is_transient_error(e) and attempt == 0:
@@ -176,7 +157,7 @@ def _invoke_with_fallback(prompt: str) -> tuple[str | None, str | None, list[str
                     continue
                 break  # unrecognized error, or out of retries — try the next model anyway
 
-    return None, None, [], ""
+    return None, "", [], False, ""
 
 
 def _fallback_reasoning(citations: list[dict]) -> str:
@@ -216,9 +197,9 @@ def _no_confidence_answer() -> tuple[str, str]:
 
 def _generate_answer(
     question: str, citations: list[dict], recent_user_messages: list[str]
-) -> tuple[str, str, list[str], str]:
+) -> tuple[str, str, list[str], bool, str]:
     """
-    Returns (answer, reasoning, follow_up_questions, model_used).
+    Returns (answer, reasoning, follow_up_questions, supported, model_used).
 
     citations here are already filtered (filter_citations() has run in
     send_message before this is called) — every chunk weak enough to be
@@ -257,47 +238,43 @@ sentence. Do not introduce facts that are not supported by the context.
 If the context genuinely does not contain enough information to answer,
 say so honestly instead of guessing.
 
+Start the answer directly, without a generic "Answer" heading or a separate
+source-attribution paragraph. Use descriptive headings when they help.
+
 Write any mathematical notation in plain, readable text or standard
 unicode symbols (e.g. "U, V transpose, and a diagonal matrix Σ") — do NOT
 use LaTeX syntax (no dollar signs, no backslash-commands like \\Sigma or
 \\sqrt). The person reading this cannot render LaTeX.
 
-After answering, also generate follow_up_questions: exactly 3 questions
-that help the user explore the uploaded documents further. Prefer questions
-that encourage deeper understanding, comparisons between concepts,
-summaries of related topics, or practical applications. Avoid repeating the
-user's question, avoid generic questions like "Tell me more", and do not
-suggest questions about information absent from the retrieved context.
+For structured output, set has_supported_answer to true only when the
+response answers the question with the provided excerpts. When further
+exploration would be useful, supply up to three grounded questions in the
+follow_up_questions field only. Never include a follow-up section in the
+answer Markdown. Do not repeat the current or earlier user questions.
+Use false and return no follow-up questions for a clarification request
+or insufficient evidence. Return an empty list when no useful questions
+remain. For plain-text output, return only the answer.
 
 Context:
 {context}
 
 Question: {question}"""
 
-    answer, reasoning, follow_up_questions, model_used = _invoke_with_fallback(prompt)
+    answer, reasoning, follow_up_questions, supported, model_used = _invoke_with_fallback(prompt)
 
     if answer is None:
         return (
             "The AI service is temporarily unavailable. Please try again later.",
-            "No answer could be generated.",
+            "",
             [],
+            False,
             "",
         )
 
-    if not reasoning:
+    if supported and not reasoning:
         reasoning = _fallback_reasoning(citations)
-    return answer, reasoning, follow_up_questions, model_used
+    return answer, reasoning, follow_up_questions, supported, model_used
 
-
-# Recovery suggestions for the low-confidence path (confidence == "none"):
-# retrieval found nothing to ground the LLM on, so there's no answer to
-# build grounded follow-ups from.  These static questions help the user
-# discover what's in their collection instead.
-_RECOVERY_QUESTIONS = [
-    "What topics are covered in the uploaded documents?",
-    "Can you summarize what these documents are about?",
-    "What are the main concepts discussed in these documents?",
-]
 
 # Shown when a RECOMMEND or COMPARE request arrives but the collection
 # has fewer than 2 ready documents.
@@ -409,14 +386,14 @@ def send_message(
     collection_id: uuid.UUID,
     message_text: str,
     session_id: uuid.UUID | None,
-) -> tuple[ChatSession, str, str, list[dict], str | None, list[str], list, list]:
+) -> tuple[ChatSession, str, str, list[dict], str | None, list[str], list, list, bool]:
     """
     Full chat orchestration: classify intent, retrieve, branch to the right
     generator (QUESTION → _generate_answer, RECOMMEND/COMPARE → comparison_service),
     persist, and return.
 
     Returns (session, answer, reasoning, public_citations, confidence,
-    follow_up_questions, recommended_documents, comparison_sections).
+    follow_up_questions, recommended_documents, comparison_sections, is_conversational).
 
     Confidence is None for RECOMMEND and COMPARE with eligible evidence.
     An empty result uses the same refusal for all intents.
@@ -429,14 +406,24 @@ def send_message(
         session = get_owned_session(db, user_id, session_id)
         if session.collection_id != collection_id:
             raise SessionCollectionMismatchError()
-        # Stored assistant answers lack reliable document provenance.
-        recent_user_messages = chat_repository.list_recent_user_messages(db, session.id)
     else:
         title = message_text[:60]
         session = chat_repository.create_session(db, user_id, collection_id, title=title)
-        recent_user_messages = []
+
+    reply = conversational_reply(message_text)
+    # Read before saving the current request. Stored assistant answers never
+    # enter prompts, and small talk should not displace recent research context.
+    previous = []
+    recent_user_messages = []
+    if reply is None and session_id is not None:
+        previous = chat_repository.list_recent_user_messages(db, session.id, limit=30)
+        recent_user_messages = [text for text in previous if conversational_reply(text) is None][-3:]
 
     chat_repository.create_message(db, session.id, role=MessageRole.user, content=message_text)
+
+    if reply is not None:
+        chat_repository.create_message(db, session.id, role=MessageRole.assistant, content=reply, citations=[])
+        return session, reply, "", [], None, [], [], [], True
 
     # ── Intent classification ───────────────────────────────────────────
     intent = classify_intent(message_text, recent_user_messages)
@@ -456,39 +443,32 @@ def send_message(
     # later sees everything that came back, not just what passed.
     citations = retrieval_service.build_citations(retrieved)
 
-    # ── Single-document guard for RECOMMEND / COMPARE ────────────────
+    # Comparison and recommendation need at least two ready documents.
+    guard_msg = None
+    ready_doc_names: list[str] = []
     if citations and intent in (IntentType.RECOMMEND, IntentType.COMPARE):
         all_docs = document_repository.list_by_collection(db, collection_id)
-        ready_doc_names = [
-            d.filename for d in all_docs if d.status == DocumentStatus.ready
-        ]
+        ready_doc_names = [d.filename for d in all_docs if d.status == DocumentStatus.ready]
         if len(ready_doc_names) < 2:
             guard_msg = (
                 _SINGLE_DOC_RECOMMEND_MSG
                 if intent == IntentType.RECOMMEND
                 else _SINGLE_DOC_COMPARE_MSG
             )
-            asst = chat_repository.create_message(
-                db, session.id, role=MessageRole.assistant, content=guard_msg, citations=[]
-            )
-            query_log_repository.create(
-                db,
-                message_id=asst.id,
-                retrieved_chunk_ids=[],
-                similarity_scores=[],
-                top_k=retrieval_top_k,
-                response_time_ms=retrieval_time_ms,
-                llm_model=settings.LLM_MODEL,
-            )
-            return session, guard_msg, "", [], None, [], [], []
-    else:
-        ready_doc_names = []  # not needed for QUESTION intent
 
-    # ── Intent-specific generation ─────────────────────────────────
     llm_start = time.time()
     model_used = ""
+    supported = False
+    associated_citations = []
+    reasoning = ""
+    confidence = None
+    follow_up_questions = []
+    recommended_documents = []
+    comparison_sections = []
 
-    if citations and intent == IntentType.RECOMMEND:
+    if guard_msg is not None:
+        answer = guard_msg
+    elif citations and intent == IntentType.RECOMMEND:
         summary, recommended_documents, follow_up_questions = comparison_service.recommend(
             question=message_text,
             citations=citations,
@@ -496,10 +476,7 @@ def send_message(
             available_document_names=ready_doc_names,
         )
         answer = summary or "Here are my document recommendations based on your request."
-        reasoning = ""
-        confidence = None
-        comparison_sections: list = []
-        public_citations: list = []
+        supported = bool(recommended_documents)
         model_used = settings.LLM_MODEL  # best-effort log; comparison_service handles fallback
 
     elif citations and intent == IntentType.COMPARE:
@@ -510,45 +487,42 @@ def send_message(
             all_document_names=ready_doc_names,
         )
         answer = comp_message or "Here is the document comparison."
-        reasoning = ""
-        confidence = None
-        recommended_documents: list = []
-        public_citations = []
+        supported = bool(comparison_sections)
         model_used = settings.LLM_MODEL
 
     else:  # Questions and the shared no-evidence response
-        filtered_citations = retrieval_service.filter_citations(
-            citations, settings.MIN_CITATION_SCORE
-        )
+        filtered_citations = retrieval_service.filter_citations(citations, settings.MIN_CITATION_SCORE)
         if not filtered_citations:
-            answer, reasoning = _no_confidence_answer()
-            confidence = "none"
-            follow_up_questions = _RECOVERY_QUESTIONS[:]
+            answer, _ = _no_confidence_answer()
         else:
-            answer, reasoning, follow_up_questions, model_used = _generate_answer(
+            answer, reasoning, follow_up_questions, supported, model_used = _generate_answer(
                 message_text, filtered_citations, recent_user_messages
             )
-            top_score = max(c["score"] for c in filtered_citations)
             if not model_used:
-                # retrieval succeeded but every LLM in the chain failed —
-                # distinct from a retrieval-quality problem, so it gets its
-                # own confidence value rather than being folded into "low"
                 confidence = "error"
-            elif top_score >= settings.HIGH_CONFIDENCE_THRESHOLD:
-                confidence = "high"
-            elif top_score >= settings.MEDIUM_CONFIDENCE_THRESHOLD:
-                confidence = "medium"
-            else:
-                confidence = "low"
-        # Excerpted version is what actually leaves the server — API response
-        # and what gets persisted in Message.citations. Only attach cards
-        # when a model answered using the filtered evidence.
-        public_citations = retrieval_service.to_public(
-            filtered_citations, message_text
-        ) if model_used else []
-        recommended_documents = []
-        comparison_sections = []
+                supported = False
+            elif supported:
+                associated_citations = filtered_citations
+                top_score = max(c["score"] for c in filtered_citations)
+                if top_score >= settings.HIGH_CONFIDENCE_THRESHOLD:
+                    confidence = "high"
+                elif top_score >= settings.MEDIUM_CONFIDENCE_THRESHOLD:
+                    confidence = "medium"
+                else:
+                    confidence = "low"
 
+    # Apply the same policy to the persisted assistant reply and the API.
+    # Retrieval diagnostics below use the original evidence independently.
+    public_citations = []
+    if supported:
+        if associated_citations:
+            public_citations = retrieval_service.to_public(associated_citations, message_text)
+        follow_up_questions = unique_questions(follow_up_questions, exclude=[message_text, *previous])[:3]
+    else:
+        reasoning = ""
+        follow_up_questions = []
+        if confidence != "error":
+            confidence = None
     llm_time_ms = int((time.time() - llm_start) * 1000)
 
     rec_docs_data = [d.model_dump() for d in recommended_documents] if recommended_documents else None
@@ -590,4 +564,5 @@ def send_message(
         follow_up_questions,
         recommended_documents,
         comparison_sections,
+        False,
     )

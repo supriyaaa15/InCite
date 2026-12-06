@@ -35,7 +35,7 @@ async function request(path, { method = "GET", body, formData, token, signal } =
     } catch {
       // response wasn't JSON — keep the generic message
     }
-    throw new Error(detail);
+    throw Object.assign(new Error(detail), { status: res.status });
   }
 
   if (res.status === 204) return null;

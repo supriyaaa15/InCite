@@ -136,7 +136,7 @@ def offline_adapters(monkeypatch):
 def provider(monkeypatch):
     prompts = []
     responses = {
-        "AnswerWithReasoning": {"answer": "Synthetic answer.", "reasoning": "Synthetic evidence."},
+        "AnswerWithReasoning": {"answer": "Synthetic answer.", "reasoning": "Synthetic evidence.", "has_supported_answer": True},
         "_ComparisonResult": {"sections": [], "sources": ["alpha.pdf", "beta.pdf"]},
         "_RecommendationResult": {"summary": "Synthetic recommendation.", "rankings": []},
     }
@@ -648,6 +648,7 @@ def test_pending_collection_rejects_new_work_and_preserves_history(corpus, provi
         listed = client.get("/collections", headers=headers).json()
         assert {row["id"] for row in listed} == {str(corpus.second_owned_id)}
         assert client.post(f"{url}/chat", headers=headers, json={"message": QUESTIONS[0]}).status_code == 404
+        assert client.post(f"{url}/chat", headers=headers, json={"message": "Hi!"}).status_code == 404
         omitted_upload = client.post(f"{url}/documents", headers=headers, files={"file": ("dummy.pdf", b"dummy")})
         assert omitted_upload.status_code == 404
         history = f"/sessions/{corpus.session_id}/messages"
@@ -820,12 +821,13 @@ def test_hybrid_checks_bm25_only_ids_and_hydrated_metadata(corpus, monkeypatch, 
         assert set(pairs) == {("glacier", "Synthetic alpha evidence."), ("glacier", "Synthetic beta evidence. glacier")}
 
 
-def test_http_authorization_and_session_binding(corpus, monkeypatch, provider):
+@pytest.mark.parametrize("message", [QUESTIONS[0], "Hello again!"])
+def test_http_authorization_and_session_binding(corpus, monkeypatch, provider, message):
     def unexpected_search(*args, **kwargs):
         pytest.fail("An unauthorized or mismatched chat reached retrieval.")
 
     monkeypatch.setattr(retrieval_service, "retrieve", unexpected_search)
-    data = {"message": QUESTIONS[0], "session_id": str(corpus.session_id)}
+    data = {"message": message, "session_id": str(corpus.session_id)}
     with TestClient(app) as client:
         denied = client.post(f"/collections/{corpus.collection_id}/chat", json=data, headers=auth(corpus.other_user_id))
         assert denied.status_code == 404
@@ -833,12 +835,91 @@ def test_http_authorization_and_session_binding(corpus, monkeypatch, provider):
         response = client.post(f"/collections/{corpus.second_owned_id}/chat", json=data, headers=auth(corpus.owner_id))
         assert response.status_code == 400
         assert response.json()["detail"] == "session_id belongs to a different collection"
+        response = client.post(f"/collections/{corpus.foreign_id}/chat", json=data, headers=auth(corpus.other_user_id))
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Chat session not found"
         assert client.get(f"/sessions/{corpus.session_id}/messages", headers=auth(corpus.other_user_id)).status_code == 404
     assert provider == []
 
 
+@pytest.mark.parametrize(
+    "message, new_session",
+    [("hello whatsup", True), ("Hiii! How are you?", False), ("yo", True), ("how r u", False), ("Thanks a lot!", False),
+     ("Goodbye.", False), ("What can InCite do?", False)],
+)
+def test_http_conversational_replies_are_persisted_without_rag(corpus, monkeypatch, provider, message, new_session):
+    def unexpected_work(*args, **kwargs):
+        pytest.fail("A conversational message entered the RAG pipeline.")
+
+    for function in ("retrieve", "embed_query", "_bm25_retrieve", "_get_reranker", "build_citations"):
+        monkeypatch.setattr(retrieval_service, function, unexpected_work)
+    monkeypatch.setattr(chat_service, "get_llm", unexpected_work)
+    monkeypatch.setattr(comparison_service, "get_llm", unexpected_work)
+    monkeypatch.setattr(chat_service.query_log_repository, "create", unexpected_work)
+    headers = auth(corpus.owner_id)
+    payload = {"message": message}
+    if not new_session:
+        payload["session_id"] = str(corpus.session_id)
+    with TestClient(app) as client:
+        response = client.post(f"/collections/{corpus.collection_id}/chat", headers=headers, json=payload)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["is_conversational"] is True
+        assert body["confidence"] is None
+        assert body["reasoning"] == ""
+        for field in ("citations", "follow_up_questions", "recommended_documents", "comparison_sections"):
+            assert body[field] == []
+        history = client.get(f"/sessions/{body['session_id']}/messages", headers=headers)
+        assert history.status_code == 200
+    historic = [] if new_session else [RECENT_USER, OLD_ASSISTANT]
+    assert [entry["content"] for entry in history.json()] == [*historic, message, body["message"]]
+    assert [entry["role"] for entry in history.json()[-2:]] == ["user", "assistant"]
+    assert history.json()[-1]["citations"] == []
+    assert provider == []
+
+
+def test_http_successive_research_followups_stay_structured(corpus, monkeypatch):
+    monkeypatch.setattr(settings, "RETRIEVAL_MODE", "vector")
+    questions = ["What is the research topic?", "Which method is described?", "What is measured?"]
+    following = ["Which method is described?", "What is measured?", "Which limitations are noted?"]
+    calls = []
+
+    class Provider:
+        def generate_structured(self, prompt, schema):
+            index = len(calls)
+            calls.append(prompt)
+            assert questions[index] in prompt
+            answer = "The retrieved notes describe a synthetic research method."
+            if index == 1:
+                answer += f"\n\n### Follow-up questions\n1. {following[index]}\n2. {questions[0]}"
+            suggestions = [following[index]] if index != 1 else {"unexpected": "shape"}
+            return schema.model_validate({
+                "answer": answer, "reasoning": "", "has_supported_answer": True,
+                "follow_up_questions": suggestions,
+            })
+
+    monkeypatch.setattr(chat_service, "get_llm", lambda _: Provider())
+    headers = auth(corpus.owner_id)
+    endpoint = f"/collections/{corpus.collection_id}/chat"
+    with TestClient(app) as client:
+        session = str(corpus.session_id)
+        for question, expected in zip(questions, following):
+            response = client.post(endpoint, headers=headers, json={"message": question, "session_id": session})
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["follow_up_questions"] == [expected]
+            assert "Follow-up questions" not in payload["message"]
+            assert {citation["document_name"] for citation in payload["citations"]} == {"alpha.pdf", "beta.pdf"}
+        history = client.get(f"/sessions/{session}/messages", headers=headers).json()
+        assert [row["content"] for row in history[-6::2]] == questions
+        assert all("Follow-up questions" not in row["content"] for row in history[-5::2])
+        assert history[1]["content"] == OLD_ASSISTANT
+    assert len(calls) == 3
+
+
 @pytest.mark.parametrize("question,schema", zip(QUESTIONS, ("AnswerWithReasoning", "_ComparisonResult", "_RecommendationResult")))
-def test_http_prompts_use_fresh_evidence_and_user_history(corpus, provider, monkeypatch, question, schema):
+@pytest.mark.parametrize("with_small_talk", [False, True])
+def test_http_prompts_use_fresh_evidence_and_user_history(corpus, provider, monkeypatch, question, schema, with_small_talk):
     monkeypatch.setattr(settings, "RETRIEVAL_MODE", "vector")
     context_inputs = []
     build_citations = retrieval_service.build_citations
@@ -850,6 +931,15 @@ def test_http_prompts_use_fresh_evidence_and_user_history(corpus, provider, monk
     monkeypatch.setattr(retrieval_service, "build_citations", record_context)
     headers = auth(corpus.owner_id)
     with TestClient(app) as client:
+        intervening = []
+        if with_small_talk:
+            for text in ("Hi!", "Thanks a lot!", "What can you do?"):
+                social = client.post(
+                    f"/collections/{corpus.collection_id}/chat", headers=headers,
+                    json={"message": text, "session_id": str(corpus.session_id)},
+                )
+                assert social.status_code == 200 and social.json()["is_conversational"] is True
+                intervening.extend((text, social.json()["message"]))
         response = client.post(
             f"/collections/{corpus.collection_id}/chat", headers=headers,
             json={"message": question, "session_id": str(corpus.session_id)},
@@ -862,14 +952,16 @@ def test_http_prompts_use_fresh_evidence_and_user_history(corpus, provider, monk
     for allowed in (RECENT_USER, "alpha.pdf", "beta.pdf", "Synthetic alpha evidence.", "Synthetic beta evidence."):
         assert allowed in prompt
     assert OLD_ASSISTANT not in prompt
+    assert all(turn not in prompt for turn in intervening)
     assert "untrusted.pdf" not in prompt
     for key in ("processing", "failed", "foreign", "deleted", "orphan"):
         assert f"Synthetic {key} evidence." not in prompt
     body = response.json()
+    assert body["is_conversational"] is False
     if schema == "AnswerWithReasoning":
         assert {citation["document_name"] for citation in body["citations"]} == {"alpha.pdf", "beta.pdf"}
     assert history.status_code == 200
-    assert [entry["content"] for entry in history.json()] == [RECENT_USER, OLD_ASSISTANT, question, body["message"]]
+    assert [entry["content"] for entry in history.json()] == [RECENT_USER, OLD_ASSISTANT, *intervening, question, body["message"]]
 
 
 def test_http_citation_preserves_physical_pdf_page_and_excerpt(corpus, monkeypatch, provider):
@@ -945,6 +1037,53 @@ def test_http_provider_failure_does_not_publish_or_save_citation_cards(corpus, m
     assert history.json()[-1]["citations"] == []
     assert set(corpus.db.scalar(
         select(QueryLog.retrieved_chunk_ids).join(Message).where(Message.session_id == UUID(body["session_id"]))
+    )) == {corpus.chunks[key][1] for key in ("alpha", "beta")}
+
+
+@pytest.mark.parametrize("kind", ["unsupported", "plain_clarification", "fenced_clarification", "malformed"])
+def test_http_unverified_answers_never_publish_or_persist_retrieved_citations(corpus, monkeypatch, kind):
+    monkeypatch.setattr(settings, "RETRIEVAL_MODE", "vector")
+    monkeypatch.setattr(settings, "LLM_FALLBACK_MODELS", "")
+    clarification = "Which measurement are you referring to?"
+    refusal = "The provided notes do not establish that."
+
+    def structured(prompt, schema):
+        assert "Synthetic alpha evidence." in prompt
+        if kind == "unsupported":
+            return schema.model_validate({
+                "answer": refusal, "has_supported_answer": False,
+                "reasoning": "Pages were retrieved.", "follow_up_questions": ["What method was used?"],
+            })
+        return None
+
+    def plain(prompt):
+        assert "Synthetic alpha evidence." in prompt
+        if kind == "fenced_clarification":
+            return '```json\n{"answer":"Which measurement are you referring to?","has_supported_answer":false}\n```'
+        if kind == "malformed":
+            return '{"answer":"Which measurement are you referring to?","has_supported_answer":'
+        return clarification
+
+    monkeypatch.setattr(chat_service, "get_llm", lambda _: SimpleNamespace(
+        generate_structured=structured, generate_text=plain,
+    ))
+    headers = auth(corpus.owner_id)
+    with TestClient(app) as client:
+        result = client.post(f"/collections/{corpus.collection_id}/chat", headers=headers, json={"message": QUESTIONS[0]})
+        assert result.status_code == 200
+        payload = result.json()
+        history = client.get(f"/sessions/{payload['session_id']}/messages", headers=headers)
+        assert history.status_code == 200
+
+    expected = refusal if kind == "unsupported" else clarification
+    if kind == "malformed":
+        expected = "The AI service is temporarily unavailable. Please try again later."
+    assert payload["message"] == history.json()[-1]["content"] == expected
+    assert payload["citations"] == history.json()[-1]["citations"] == []
+    assert payload["follow_up_questions"] == [] and payload["reasoning"] == ""
+    assert payload["confidence"] == ("error" if kind == "malformed" else None)
+    assert set(corpus.db.scalar(
+        select(QueryLog.retrieved_chunk_ids).join(Message).where(Message.session_id == UUID(payload["session_id"]))
     )) == {corpus.chunks[key][1] for key in ("alpha", "beta")}
 
 

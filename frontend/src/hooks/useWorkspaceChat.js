@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 
 const STATUS_REFRESH_MS = 3000;
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const EMPTY_MESSAGES = [];
+const SESSION_UNAVAILABLE = "This chat is unavailable in this collection.";
 
 function latestSavedSource(messages) {
   let latestReply = -1;
@@ -14,6 +18,9 @@ function latestSavedSource(messages) {
 }
 
 export default function useWorkspaceChat(token, collectionId) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const sessionId = searchParams.get("session")?.toLowerCase() ?? null;
+  const { key: locationKey } = useLocation();
   const [collection, setCollection] = useState(null);
   const [collectionError, setCollectionError] = useState(null);
   const [documents, setDocuments] = useState(null);
@@ -22,17 +29,21 @@ export default function useWorkspaceChat(token, collectionId) {
   const [sessions, setSessions] = useState(null);
   const [sessionError, setSessionError] = useState(null);
   const [sessionRefresh, setSessionRefresh] = useState(0);
-  const [sessionId, setSessionId] = useState(null);
   const [messages, setMessages] = useState([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState(null);
+  const [historyState, setHistoryState] = useState({ id: null, status: "ready" });
+  const [historyRefresh, setHistoryRefresh] = useState(0);
   const [sourceIndex, setSourceIndex] = useState(-1);
   const [draft, setDraft] = useState("");
   const [activity, setActivity] = useState(null);
   const [messageError, setMessageError] = useState(null);
   const lifetime = useRef(null);
-  const history = useRef(null);
   const mutation = useRef(false);
+  const createdSession = useRef(null);
+  const activeLocation = useRef(locationKey);
+
+  useLayoutEffect(() => {
+    activeLocation.current = locationKey;
+  }, [locationKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -43,10 +54,7 @@ export default function useWorkspaceChat(token, collectionId) {
     }).catch((error) => {
       if (!signal.aborted) setCollectionError(error.message);
     });
-    return () => {
-      controller.abort();
-      history.current?.abort();
-    };
+    return () => controller.abort();
   }, [token, collectionId]);
 
   useEffect(() => {
@@ -73,7 +81,9 @@ export default function useWorkspaceChat(token, collectionId) {
 
   useEffect(() => {
     const controller = new AbortController();
-    api.listSessions(token, controller.signal).then((result) => {
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) return api.listSessions(token, controller.signal);
+    }).then((result) => {
       if (controller.signal.aborted) return;
       const matches = result.filter((session) => session.collection_id === collectionId);
       setSessions((current) => [
@@ -96,39 +106,88 @@ export default function useWorkspaceChat(token, collectionId) {
     setSessionRefresh((value) => value + 1);
   }
 
-  function resetConversation(id = null) {
-    history.current?.abort();
-    setSessionId(id);
+  const clearConversation = useCallback(() => {
     setMessages([]);
     setSourceIndex(-1);
     setDraft("");
-    setHistoryError(null);
     setMessageError(null);
+  }, []);
+
+  const sessionsLoaded = sessions !== null;
+  const sessionIsOwnedHere = Boolean(sessions?.some((session) => session.id === sessionId));
+  const access = sessionId === null ? "new"
+    : !SESSION_ID.test(sessionId) ? "unavailable"
+    : sessionIsOwnedHere ? "allowed"
+    : sessionsLoaded ? "unavailable"
+    : sessionError ? "error" : "checking";
+
+  useEffect(() => {
+    if (sessionId !== null && createdSession.current === sessionId) {
+      createdSession.current = null;
+      return;
+    }
+
+    clearConversation();
+    if (access === "new") {
+      setHistoryState({ id: null, status: "ready" });
+      return;
+    }
+    if (access === "unavailable") {
+      setHistoryState({ id: sessionId, status: "unavailable", error: SESSION_UNAVAILABLE });
+      return;
+    }
+    if (access !== "allowed") {
+      setHistoryState(access === "error"
+        ? { id: sessionId, status: "error", error: "Could not verify this chat." }
+        : { id: sessionId, status: "loading" });
+      return;
+    }
+
+    setHistoryState({ id: sessionId, status: "loading" });
+    const controller = new AbortController();
+    const { signal } = controller;
+    Promise.resolve().then(() => {
+      if (!signal.aborted) return api.getSessionMessages(token, sessionId, signal);
+    }).then((result) => {
+      if (signal.aborted) return;
+      setMessages(result);
+      setSourceIndex(latestSavedSource(result));
+      setHistoryState({ id: sessionId, status: "ready" });
+    }).catch((error) => {
+      if (signal.aborted) return;
+      setHistoryState(error.status === 404 || error.status === 403
+        ? { id: sessionId, status: "unavailable", error: SESSION_UNAVAILABLE }
+        : { id: sessionId, status: "error", error: error.message });
+    });
+    return () => controller.abort();
+  }, [sessionId, access, historyRefresh, clearConversation, token]);
+
+  const currentHistory = historyState.id === sessionId;
+  const historyLoading = !currentHistory || historyState.status === "loading";
+  const historyError = currentHistory ? historyState.error : null;
+  const historyUnavailable = currentHistory && historyState.status === "unavailable";
+
+  function selectSession(id, replace = false) {
+    const next = new URLSearchParams(searchParams);
+    if (id === null) next.delete("session");
+    else next.set("session", id);
+    setSearchParams(next, { replace });
   }
 
   function startNew() {
     if (mutation.current) return false;
-    resetConversation();
-    setHistoryLoading(false);
+    if (sessionId !== null) selectSession(null);
+    else clearConversation();
     return true;
   }
 
-  async function openSession(id) {
-    if (mutation.current) return;
-    resetConversation(id);
-    setHistoryLoading(true);
-    const controller = new AbortController();
-    history.current = controller;
-    try {
-      const result = await api.getSessionMessages(token, id, controller.signal);
-      if (controller.signal.aborted) return;
-      setMessages(result);
-      setSourceIndex(latestSavedSource(result));
-    } catch (error) {
-      if (!controller.signal.aborted) setHistoryError(error.message);
-    } finally {
-      if (!controller.signal.aborted) setHistoryLoading(false);
-    }
+  function openSession(id) {
+    if (!mutation.current && id !== sessionId) selectSession(id);
+  }
+
+  function retryHistory() {
+    if (sessionError && !sessionsLoaded) retrySessions();
+    else setHistoryRefresh((value) => value + 1);
   }
 
   async function deleteSession(id) {
@@ -141,7 +200,7 @@ export default function useWorkspaceChat(token, collectionId) {
       await api.deleteSession(token, id, signal);
       if (signal.aborted) return;
       setSessions((current) => (current ?? []).filter((session) => session.id !== id));
-      if (id === sessionId) resetConversation();
+      if (id === sessionId && activeLocation.current === locationKey) selectSession(null, true);
     } finally {
       mutation.current = false;
       if (!signal.aborted) setActivity(null);
@@ -162,6 +221,11 @@ export default function useWorkspaceChat(token, collectionId) {
     try {
       const response = await api.sendMessage(token, collectionId, text, sessionId, signal);
       if (signal.aborted) return;
+      if (sessionId === null) {
+        const created = { id: response.session_id, title: text.slice(0, 60) };
+        setSessions((current) => [created, ...(current ?? []).filter((session) => session.id !== created.id)]);
+      }
+      if (activeLocation.current !== locationKey) return;
       const failed = response.confidence === "error";
       setMessages((current) => [...current, {
         ...response,
@@ -169,14 +233,16 @@ export default function useWorkspaceChat(token, collectionId) {
         content: response.message,
         citations: failed ? [] : response.citations,
       }]);
-      setSessionId(response.session_id);
-      if (response.confidence !== "none") setSourceIndex(messages.length + 1);
-      if (!sessionId) {
-        const created = { id: response.session_id, title: text.slice(0, 60) };
-        setSessions((current) => [created, ...(current ?? []).filter((session) => session.id !== created.id)]);
+      if (!response.is_conversational && response.confidence !== "none") {
+        setSourceIndex(messages.length + 1);
+      }
+      if (sessionId === null) {
+        createdSession.current = response.session_id;
+        setHistoryState({ id: response.session_id, status: "ready" });
+        selectSession(response.session_id, true);
       }
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted || activeLocation.current !== locationKey) return;
       setDraft(text);
       setMessages((current) => current.slice(0, -1));
       setMessageError(error instanceof TypeError
@@ -190,8 +256,9 @@ export default function useWorkspaceChat(token, collectionId) {
 
   return {
     collection, collectionError, documents, documentError, retryDocuments, readyCount,
-    sessions, sessionError, retrySessions, sessionId, historyLoading, historyError, openSession,
-    messages, sourceIndex, setSourceIndex, startNew, deleteSession,
-    draft, setDraft, activity, messageError, canSend, send,
+    sessions, sessionError, retrySessions, sessionId, historyLoading, historyError, historyUnavailable, retryHistory, openSession,
+    messages: currentHistory ? messages : EMPTY_MESSAGES,
+    sourceIndex: currentHistory ? sourceIndex : -1, setSourceIndex, startNew, deleteSession,
+    draft: currentHistory ? draft : "", setDraft, activity, messageError: currentHistory ? messageError : null, canSend, send,
   };
 }
