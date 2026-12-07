@@ -25,7 +25,7 @@ COMPARISON = comparison_service._ComparisonResult
 RECOMMENDATION = comparison_service._RecommendationResult
 RESPONSES = {
     QA.__name__: {
-        "answer": " Answer. ", "reasoning": " Evidence. ", "has_supported_answer": True,
+        "answer": " Answer. ", "reasoning": " Evidence. ", "has_supported_answer": True, "used_source_ids": ["S1"],
         "follow_up_questions": ["Next?", " next?"],
     },
     COMPARISON.__name__: {"sections": [{"title": "Summary", "content": "Comparison."}], "sources": ["alpha.pdf", "beta.pdf"]},
@@ -120,7 +120,7 @@ def test_plain_request_and_legacy_timeout(provider_http):
 
 
 @pytest.mark.parametrize(("schema", "expected_digest"), [
-    (QA, "10781fb592345163c23a3b6b9d7f8c404bd793101b52fa4e2a5db47de016acf5"),
+    (QA, "f7d3bef55c1aa3e5aed3ad701d6475684d92e91d34a214554605d84ae1bd716a"),
     (COMPARISON, "a77a99a49e8f3f309fc12c00d64bb9bb7aa96de2ffb131d3d6a801ed0137b0a2"),
     (RECOMMENDATION, "59cbe2e59f2de6457130ba42caf877741231dab965ca9d3ccafdbcfd9a6d10d5"),
 ])
@@ -213,7 +213,7 @@ def test_qa_retry_and_fallback_attempt_order(provider_http, failure, app_delay, 
         return success(request, body)
 
     provider_http.respond.side_effect = reply
-    assert chat_service._invoke_with_fallback(PROMPT) == ("Answer.", "Evidence.", ["Next?"], True, BACKUP)
+    assert chat_service._invoke_with_fallback(PROMPT) == ("Answer.", "Evidence.", ["Next?"], True, ["S1"], BACKUP)
     expected = sdk_attempts(PRIMARY)
     if app_delay:
         expected += sdk_attempts(PRIMARY)
@@ -261,7 +261,7 @@ def test_qa_tries_same_model_as_plain_text(provider_http, response_kind):
         return tool_reply(tool_arguments(QA.__name__, arguments))
 
     provider_http.respond.side_effect = reply
-    assert chat_service._invoke_with_fallback(PROMPT) == ("Plain answer.", "", [], False, PRIMARY)
+    assert chat_service._invoke_with_fallback(PROMPT) == ("Plain answer.", "", [], False, [], PRIMARY)
     assert attempts(provider_http) == [(PRIMARY, True, 0), (PRIMARY, False, 0)]
 
 
@@ -287,7 +287,7 @@ def test_qa_decodes_content_envelopes_without_exposing_json(provider_http, fence
         return text_reply("No tool was returned." if plain_fallback and "tools" in body else content)
 
     provider_http.respond.side_effect = reply
-    assert chat_service._invoke_with_fallback(PROMPT) == ("Could you clarify which document?", "", [], False, PRIMARY)
+    assert chat_service._invoke_with_fallback(PROMPT) == ("Could you clarify which document?", "", [], False, [], PRIMARY)
     assert attempts(provider_http) == ([(PRIMARY, True, 0), (PRIMARY, False, 0)] if plain_fallback else [(PRIMARY, True, 0)])
 
 
@@ -300,7 +300,7 @@ def test_qa_decodes_content_envelopes_without_exposing_json(provider_http, fence
 ])
 def test_malformed_envelopes_never_become_plain_answers(provider_http, content):
     provider_http.respond.side_effect = lambda *_: text_reply(content)
-    assert chat_service._invoke_with_fallback(PROMPT) == (None, "", [], False, "")
+    assert chat_service._invoke_with_fallback(PROMPT) == (None, "", [], False, [], "")
 
 
 def test_tool_answer_markdown_with_json_example_is_preserved(provider_http):
@@ -308,7 +308,7 @@ def test_tool_answer_markdown_with_json_example_is_preserved(provider_http):
     provider_http.respond.side_effect = lambda *_: tool_reply(tool_arguments(QA.__name__, json.dumps({
         "answer": answer, "has_supported_answer": True,
     })))
-    assert chat_service._invoke_with_fallback(PROMPT) == (answer, "", [], True, PRIMARY)
+    assert chat_service._invoke_with_fallback(PROMPT) == (answer, "", [], True, [], PRIMARY)
 
 
 def test_comparison_advances_after_missing_tool(provider_http):
@@ -381,3 +381,7 @@ def test_chat_prompt_boundaries_and_model_attribution(provider_http, monkeypatch
             question, "user-history-marker", "evidence-from-alpha.pdf", "evidence-from-beta.pdf",
         ))
         assert "old-assistant-marker" not in message["content"]
+        if schema is QA:
+            assert "[S1] [Page 1, alpha.pdf]" in message["content"]
+            assert "[S2] [Page 1, beta.pdf]" in message["content"]
+    assert len({call.body["messages"][0]["content"] for call in provider_http.calls}) == 1

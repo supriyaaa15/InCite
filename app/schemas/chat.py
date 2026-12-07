@@ -44,6 +44,7 @@ class ChatResponse(BaseModel):
     # Populated only for COMPARE responses
     comparison_sections: list[ComparisonSection] = []
     is_conversational: bool = False
+    source_attribution_unavailable: bool = False
 
 
 class ChatSessionResponse(BaseModel):

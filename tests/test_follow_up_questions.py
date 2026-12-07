@@ -44,7 +44,7 @@ def mocked_response(monkeypatch, **payload):
 
 def test_promotes_embedded_questions_and_deduplicates_structured_suggestions(monkeypatch):
     provider = mocked_response(monkeypatch, follow_up_questions=[" which sites were surveyed? ", None, 5])
-    answer, _, followups, supported = chat_service._try_model("mock-model", "Synthetic request")
+    answer, _, followups, supported, _ = chat_service._try_model("mock-model", "Synthetic request")
     assert supported and answer == ANSWER
     assert followups == ["which sites were surveyed?", "What was recorded?"]
     provider.generate_text.assert_not_called()
@@ -53,7 +53,7 @@ def test_promotes_embedded_questions_and_deduplicates_structured_suggestions(mon
 def test_keeps_ambiguous_answer_section_and_suppresses_repeated_suggestions(monkeypatch):
     original = WITH_LIST + "\n\n### Limitations\nThe report uses a small sample."
     mocked_response(monkeypatch, answer=original, follow_up_questions=["What was recorded?", "How long was the survey?"])
-    answer, _, followups, supported = chat_service._try_model("mock-model", "Synthetic request")
+    answer, _, followups, supported, _ = chat_service._try_model("mock-model", "Synthetic request")
     assert supported and answer == original
     assert followups == ["How long was the survey?"]
 
@@ -61,7 +61,7 @@ def test_keeps_ambiguous_answer_section_and_suppresses_repeated_suggestions(monk
 @pytest.mark.parametrize("bad_field", [{}, {"follow_up_questions": None}, {"follow_up_questions": "not a list"}])
 def test_missing_or_malformed_suggestion_field_does_not_discard_a_valid_answer(monkeypatch, bad_field):
     provider = mocked_response(monkeypatch, **bad_field)
-    answer, _, followups, supported = chat_service._try_model("mock-model", "Synthetic request")
+    answer, _, followups, supported, _ = chat_service._try_model("mock-model", "Synthetic request")
     assert supported and answer == ANSWER and len(followups) == 2
     provider.generate_text.assert_not_called()
 
@@ -73,7 +73,7 @@ def test_withholds_suggestions_without_explicit_support(monkeypatch, support):
         monkeypatch, answer=WITH_LIST.replace(ANSWER, refusal),
         has_supported_answer=support, follow_up_questions=["What was recorded?"],
     )
-    assert chat_service._try_model("mock-model", "Synthetic request") == (refusal, "Pages were inspected.", [], False)
+    assert chat_service._try_model("mock-model", "Synthetic request") == (refusal, "Pages were inspected.", [], False, [])
     provider.generate_text.assert_not_called()
 
 
@@ -82,5 +82,5 @@ def test_plain_fallback_removes_a_recognizable_list_without_promoting_it(monkeyp
     provider.generate_structured.return_value = None
     provider.generate_text.return_value = WITH_LIST
     monkeypatch.setattr(chat_service, "get_llm", lambda _: provider)
-    assert chat_service._try_model("mock-model", "Synthetic request") == (ANSWER, "", [], False)
+    assert chat_service._try_model("mock-model", "Synthetic request") == (ANSWER, "", [], False, [])
     provider.generate_text.assert_called_once()

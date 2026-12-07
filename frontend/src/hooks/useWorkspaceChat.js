@@ -232,6 +232,7 @@ export default function useWorkspaceChat(token, collectionId) {
         role: "assistant",
         content: response.message,
         citations: failed ? [] : response.citations,
+        source_attribution_unavailable: response.source_attribution_unavailable,
       }]);
       if (!response.is_conversational && response.confidence !== "none") {
         setSourceIndex(messages.length + 1);

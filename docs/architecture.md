@@ -73,6 +73,21 @@ Hybrid modes search independent vector and BM25 pools. PostgreSQL checks candida
 
 ## Generation and history
 
+Q&A labels each score-filtered passage with a request-local ID such as `S1`.
+The same ordered evidence map builds every retry's prompt and resolves the
+model's `used_source_ids`. For a supported answer, valid selections become
+cards in selection order using backend filenames, physical pages and excerpts.
+Repeated references to the same canonical chunk produce one card. Distinct
+chunks from a shared page remain separate. Missing or invalid attribution
+never causes the service to publish all retrieved passages.
+
+The API and stored message use the same public card list. The immediate response
+can also display an attribution-unavailable notice for a supported answer with
+no valid selections. History restores the cards and the notice ends on reload
+because its status is live-only. The retrieval log still records the full
+retrieval result. These selections are model judgments about evidence, and
+individual claims still need independent review.
+
 QA, comparison, and recommendation use the same eligibility checks. QA filters evidence by citation score and returns source filenames, page numbers, excerpts, and scores. Comparison and recommendation return their own structured fields. The provider sends a single user-message prompt through the official Groq SDK and validates named tool arguments with Pydantic. Services choose the fallback model order. See [ADR 005](decisions/005-native-groq-provider.md).
 
 After collection and session authorization, a small whole-message allowlist answers standalone greetings, thanks, farewells, and InCite capability questions with fixed text. Both turns are saved in chat history. These replies use no retrieval or provider, create no retrieval log, and return no sources or suggestions. The response sets `is_conversational` so the workspace leaves the previous source selection in place. The composer still requires a ready PDF.

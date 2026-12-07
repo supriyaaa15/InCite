@@ -32,6 +32,7 @@ def send_message(
             recommended_documents,
             comparison_sections,
             is_conversational,
+            source_attribution_unavailable,
         ) = chat_service.send_message(
             db,
             user_id=current_user.id,
@@ -59,6 +60,7 @@ def send_message(
         recommended_documents=recommended_documents,
         comparison_sections=comparison_sections,
         is_conversational=is_conversational,
+        source_attribution_unavailable=source_attribution_unavailable,
     )
 
 

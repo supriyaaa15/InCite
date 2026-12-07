@@ -796,3 +796,40 @@ insufficient-evidence handling, and normal research responses. A chat can
 be restored from its URL once the first response returns its session ID.
 Supported Q&A replies can still show all eligible passages sent to the
 model. Selecting passages that support specific claims remains separate work.
+
+## Model-selected Q&A citation attribution
+
+Previously, a supported Q&A answer could display every eligible prompt passage,
+even if some passages were unrelated to the answer. The Q&A prompt now labels the
+filtered passages once for the entire request, and the same lookup validates the
+structured selection from the provider. Valid selections are deduplicated by
+canonical chunk in model order. Cards use only backend metadata, with distinct
+chunks on the same physical page kept separate. Malformed or missing selections
+do not discard usable answer text or trigger another provider call.
+
+Full retrieval diagnostics remain in query logs. A separate debug trace for Q&A
+records the canonical mapping and selection outcomes without recording source
+text. The offline review tool accepts this trace as optional metadata. Live
+answers with no valid attribution display a neutral notice. History restores the
+validated card subset from existing storage, while the notice is live-only.
+Historical messages keep their saved cards, and comparison and recommendation
+keep their existing behavior and public formats. Source IDs establish prompt
+membership, and reviewers still assess whether the cited evidence supports the
+answer's claims.
+
+The focused offline suite passed 188 unit tests with two existing Pydantic
+deprecation warnings. The production frontend build and mocked Chrome workspace
+test verified the live notice and citation restoration. The new disposable
+PostgreSQL and Chroma cases verified subset persistence, missing attribution,
+and independent retrieval diagnostics. The earlier full run exposed one
+follow-up fixture that still expected all retrieved passages as cards. After
+the fixture was corrected, the full disposable suite passed all 69 cases
+without failures or skips. It reported five existing Pydantic and AnyIO
+deprecation warnings. Provider traffic was mocked throughout.
+
+During a manual smoke test with the running Groq model, the user asked two
+supported Bitcoin questions. Five passages were retrieved for each question.
+The replies displayed three and two source cards, respectively. This confirms
+that the running application can display a selected subset. The smoke test did
+not measure citation precision or completeness or independently verify the
+answer claims.

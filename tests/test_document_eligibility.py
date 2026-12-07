@@ -257,7 +257,7 @@ class TestDocumentEligibility(unittest.TestCase):
         self.second.page_content = "The marker is stored in the cabinet."
         self.second.metadata["page_number"] = 7
         self.vector_candidates(self.deleted, self.foreign, self.ready, self.second)
-        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, "test")) as provider:
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, ["S1", "S2"], "test")) as provider:
             result = self.chat("What color is the marker?")
         prompt = provider.call_args.args[0]
         self.assertIn("[Page 3, ready.pdf]\nFixture overview. The marker is blue.", prompt)
@@ -320,7 +320,7 @@ class TestDocumentEligibility(unittest.TestCase):
         unsupported = "The marker is red. [Page 99, unrelated.pdf]"
         provider = Mock()
         provider.generate_structured.return_value = chat_service.AnswerWithReasoning(
-            answer=unsupported, reasoning="Fixture", has_supported_answer=True,
+            answer=unsupported, reasoning="Fixture", has_supported_answer=True, used_source_ids=["S1"],
         )
         with patch.object(chat_service, "get_llm", return_value=provider):
             result = self.chat("What color is the marker?")
@@ -355,7 +355,7 @@ class TestDocumentEligibility(unittest.TestCase):
         )
         self.vector_candidates(*unavailable, self.ready, self.second)
         response = SimpleNamespace(summary="Summary", rankings=[], sections=[], follow_up_questions=[])
-        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, "test")) as qa, \
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, ["S1", "S2"], "test")) as qa, \
              patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=response) as other:
             self.chat("What is covered?", session_id=session_id)
             self.chat("Compare ready.pdf and another.pdf", session_id=session_id)
@@ -383,7 +383,7 @@ class TestDocumentEligibility(unittest.TestCase):
         )
         self.save_history((MessageRole.user, "Unrelated session question"))
         self.vector_candidates(self.ready)
-        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Follow-up answer", "Sources", [], True, "test")) as provider:
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Follow-up answer", "Sources", [], True, ["S1", "S2"], "test")) as provider:
             result = self.chat("When should I use it?", session_id=session_id)
         self.assertEqual(result[1], "Follow-up answer")
         prompt = provider.call_args.args[0]
@@ -403,7 +403,7 @@ class TestDocumentEligibility(unittest.TestCase):
             *[(MessageRole.user, "Hi!") for _ in range(30)],
         )
         self.vector_candidates(self.ready)
-        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, "test")) as provider:
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, ["S1", "S2"], "test")) as provider:
             self.chat("Explain it further", session_id=session_id)
         prompt = provider.call_args.args[0]
         self.assertNotIn(outside_window, prompt)
@@ -413,9 +413,9 @@ class TestDocumentEligibility(unittest.TestCase):
     def test_greeting_with_document_question_still_uses_fresh_evidence(self):
         message = "Hi, explain Bitcoin mining"
         self.vector_candidates(self.ready)
-        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, "test")) as provider:
+        with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, ["S1", "S2"], "test")) as provider:
             result = self.chat(message)
-        self.assertFalse(result[-1])
+        self.assertFalse(result[-2])
         self.assertTrue(result[3])
         self.assertIn(message, provider.call_args.args[0])
 

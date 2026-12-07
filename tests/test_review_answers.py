@@ -29,6 +29,30 @@ def write_cases(tmp_path, *cases):
     return path
 
 
+def test_summarizes_attribution_alongside_legacy_records(tmp_path, capsys):
+    trace = {
+        "prompt_sources": {"S1": "chunk-1"},
+        "emitted": ["S1", "S9", None, "S1"],
+        "accepted": ["S1"], "rejected": ["S9", None], "duplicates": ["S1"], "missing": False,
+    }
+    missing = {**trace, "emitted": [], "accepted": [], "rejected": [], "duplicates": [], "missing": True}
+    path = write_cases(
+        tmp_path, saved_case(attribution=trace), saved_case(case_id="legacy"),
+        saved_case(case_id="missing", citations=[], attribution=missing),
+    )
+    assert main([str(path)]) == 0
+    assert "Attribution traces: 2. Unavailable: 1. Rejected: 2 / 4 emitted. Duplicates: 1." in capsys.readouterr().out
+
+
+def test_rejects_attribution_that_does_not_match_displayed_cards(tmp_path, capsys):
+    trace = {
+        "prompt_sources": {"S1": "chunk-1"},
+        "emitted": [], "accepted": [], "rejected": [], "duplicates": [], "missing": True,
+    }
+    assert main([str(write_cases(tmp_path, saved_case(attribution=trace)))]) == 1
+    assert "attribution and displayed citations disagree" in capsys.readouterr().err
+
+
 def test_summarizes_only_recorded_judgments_without_echoing_private_text(tmp_path, capsys):
     review = {
         "correctness": {"grade": "pass", "notes": "Matches the reference."},

@@ -58,11 +58,36 @@ judgments.
 
 ## Citation-card verification
 
+For new Q&A answers, review the exact passages included in the prompt, the
+model's source selection, and the final displayed cards as separate artifacts.
+The backend checks that selected IDs refer to supplied passages. Reviewers still
+decide whether each cited passage supports the associated claims.
+
+Saved cases may include an optional `attribution` object with `prompt_sources`
+(local ID to canonical chunk ID), `emitted`, `accepted`, `rejected`,
+`duplicates`, and `missing`. Capture the displayed cards in the existing
+`citations` array and include canonical chunk IDs in `evidence`. Private debug
+traces expose these attribution fields for new Q&A generations without storing
+prompt text or arbitrary model strings. A null reference represents a malformed
+or redacted selection. Older cases remain valid without the object. The offline
+review script reports attribution counts alongside human judgments.
+
+Measure **citation precision** as displayed cards judged to materially support at
+least one answer claim divided by all displayed cards. Measure **citation
+completeness** as material claims with an adequate displayed citation set divided
+by all material claims that require citation. Report **invalid reference rate**
+as rejected entries divided by all emitted entries, counting repeated references
+separately from invalid ones. State the denominator, report missing attribution
+separately, and mark zero-denominator results as undefined. Keep these measures
+separate from retrieval Recall@K and MRR, which assess what was retrieved before
+generation. Frozen replay alone does not exercise backend card validation or
+rendering.
+
 Q&A uses PostgreSQL eligibility checks to restrict retrieved chunks to ready
 documents in the authorized collection. The service filters these chunks by
-retrieval score, labels the surviving text with its filename and physical PDF
-page, and supplies it to the model. When generation succeeds, the service
-derives the public cards from that same evidence. Each card carries a
+retrieval score, labels the surviving text with its source ID, filename,
+and physical PDF page, and supplies it to the model. For supported answers,
+the service builds public cards from the valid selected passages. Each card carries a
 filename, page, excerpt, and retrieval score. Document and canonical chunk
 IDs remain available internally.
 
@@ -74,10 +99,12 @@ first page, then checks the API response and stored history. These checks
 exercise the source data behind the cards. Claim support and coverage still
 require a separate review of the generated answer.
 
-The offline run passed 195 unit tests and 47 integration tests with no
-failures or skips. The integration runner used disposable PostgreSQL and
-Chroma and a mocked provider. The API and history were verified end to end.
-The frontend rendering path was inspected in source.
+The original provenance baseline passed 195 unit tests and 47 integration
+tests with no failures or skips. The integration runner used disposable
+PostgreSQL and Chroma and a mocked provider. The API and history were verified
+end to end, and the frontend rendering path was inspected in source. See the
+[engineering log](engineering-log.md#model-selected-qa-citation-attribution)
+for verification of model-selected attribution.
 
 ## Save a private batch
 

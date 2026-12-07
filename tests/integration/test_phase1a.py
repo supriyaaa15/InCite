@@ -136,7 +136,7 @@ def offline_adapters(monkeypatch):
 def provider(monkeypatch):
     prompts = []
     responses = {
-        "AnswerWithReasoning": {"answer": "Synthetic answer.", "reasoning": "Synthetic evidence.", "has_supported_answer": True},
+        "AnswerWithReasoning": {"answer": "Synthetic answer.", "reasoning": "Synthetic evidence.", "has_supported_answer": True, "used_source_ids": ["S1"]},
         "_ComparisonResult": {"sections": [], "sources": ["alpha.pdf", "beta.pdf"]},
         "_RecommendationResult": {"summary": "Synthetic recommendation.", "rankings": []},
     }
@@ -894,7 +894,7 @@ def test_http_successive_research_followups_stay_structured(corpus, monkeypatch)
                 answer += f"\n\n### Follow-up questions\n1. {following[index]}\n2. {questions[0]}"
             suggestions = [following[index]] if index != 1 else {"unexpected": "shape"}
             return schema.model_validate({
-                "answer": answer, "reasoning": "", "has_supported_answer": True,
+                "answer": answer, "reasoning": "", "has_supported_answer": True, "used_source_ids": ["S1"],
                 "follow_up_questions": suggestions,
             })
 
@@ -909,7 +909,8 @@ def test_http_successive_research_followups_stay_structured(corpus, monkeypatch)
             payload = response.json()
             assert payload["follow_up_questions"] == [expected]
             assert "Follow-up questions" not in payload["message"]
-            assert {citation["document_name"] for citation in payload["citations"]} == {"alpha.pdf", "beta.pdf"}
+            [citation] = payload["citations"]
+            assert f"[S1] [Page {citation['page_number']}, {citation['document_name']}]" in calls[-1]
         history = client.get(f"/sessions/{session}/messages", headers=headers).json()
         assert [row["content"] for row in history[-6::2]] == questions
         assert all("Follow-up questions" not in row["content"] for row in history[-5::2])
@@ -959,7 +960,8 @@ def test_http_prompts_use_fresh_evidence_and_user_history(corpus, provider, monk
     body = response.json()
     assert body["is_conversational"] is False
     if schema == "AnswerWithReasoning":
-        assert {citation["document_name"] for citation in body["citations"]} == {"alpha.pdf", "beta.pdf"}
+        assert len(body["citations"]) == 1
+        assert f"[S1] [Page {body['citations'][0]['page_number']}, {body['citations'][0]['document_name']}]" in prompt
     assert history.status_code == 200
     assert [entry["content"] for entry in history.json()] == [RECENT_USER, OLD_ASSISTANT, *intervening, question, body["message"]]
 
@@ -1009,6 +1011,50 @@ def test_http_citation_preserves_physical_pdf_page_and_excerpt(corpus, monkeypat
     ) == [f"{document_id}_p2_c0"]
 
 
+@pytest.mark.parametrize("source_ids,selected_pages", [
+    (["S3", "S1", "S3", "S6"], [3, 1]),
+    (["S6"], []),
+])
+def test_http_saves_selected_sources_and_keeps_full_retrieval_log(corpus, monkeypatch, source_ids, selected_pages):
+    document_id = uuid4()
+    evidence = [
+        {"document_id": str(document_id), "document_name": "synthetic.pdf", "page_number": index,
+         "chunk_index": 0, "chunk_text": f"Evidence on page {index}.", "score": 0.9 if index < 6 else 0.01}
+        for index in range(1, 7)
+    ]
+    prompts = []
+
+    class Provider:
+        def generate_structured(self, prompt, schema):
+            prompts.append(prompt)
+            return schema(answer="A readable answer.", has_supported_answer=True, used_source_ids=source_ids)
+
+    monkeypatch.setattr(settings, "MIN_CITATION_SCORE", 0.5)
+    monkeypatch.setattr(retrieval_service, "retrieve", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(retrieval_service, "build_citations", lambda _: evidence)
+    monkeypatch.setattr(chat_service, "get_llm", lambda _: Provider())
+    headers = auth(corpus.owner_id)
+    with TestClient(app) as client:
+        response = client.post(f"/collections/{corpus.collection_id}/chat", headers=headers,
+                               json={"message": "What does the material establish?"})
+        assert response.status_code == 200
+        body = response.json()
+        history = client.get(f"/sessions/{body['session_id']}/messages", headers=headers)
+        assert history.status_code == 200
+
+    [prompt] = prompts
+    assert all(f"[S{page}] [Page {page}, synthetic.pdf]" in prompt for page in range(1, 6))
+    assert "Evidence on page 6." not in prompt
+    assert body["message"] == "A readable answer."
+    assert body["source_attribution_unavailable"] is (not selected_pages)
+    assert [item["page_number"] for item in body["citations"]] == selected_pages
+    assert history.json()[-1]["citations"] == body["citations"]
+    assert "source_attribution_unavailable" not in history.json()[-1]
+    log = corpus.db.scalar(select(QueryLog).join(Message).where(Message.session_id == UUID(body["session_id"])))
+    assert log.retrieved_chunk_ids == [f"{document_id}_p{page}_c0" for page in range(1, 7)]
+    assert log.similarity_scores == [item["score"] for item in evidence]
+
+
 def test_http_provider_failure_does_not_publish_or_save_citation_cards(corpus, monkeypatch):
     monkeypatch.setattr(settings, "RETRIEVAL_MODE", "vector")
     monkeypatch.setattr(settings, "LLM_FALLBACK_MODELS", "")
@@ -1051,7 +1097,7 @@ def test_http_unverified_answers_never_publish_or_persist_retrieved_citations(co
         assert "Synthetic alpha evidence." in prompt
         if kind == "unsupported":
             return schema.model_validate({
-                "answer": refusal, "has_supported_answer": False,
+                "answer": refusal, "has_supported_answer": False, "used_source_ids": ["S1"],
                 "reasoning": "Pages were retrieved.", "follow_up_questions": ["What method was used?"],
             })
         return None

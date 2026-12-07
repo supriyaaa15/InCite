@@ -68,10 +68,17 @@ const server = createServer(async (req, res) => {
     sends.push(payload);
     const session = payload.session_id ?? created;
     if (payload.session_id === null) sessions.unshift({ id: created, collection_id: id, title: payload.message });
-    const answer = { role: "assistant", content: "The new answer is saved.", citations: [citation] };
+    const unavailable = payload.message === "Check missing attribution";
+    const answer = {
+      role: "assistant", content: unavailable ? "A readable answer without attribution." : "The new answer is saved.",
+      citations: unavailable ? [] : [citation],
+    };
     stored.set(session, [...(stored.get(session) ?? []), { role: "user", content: payload.message }, answer]);
     await delay(100);
-    return reply(200, { session_id: session, message: answer.content, citations: answer.citations, confidence: "high" });
+    return reply(200, {
+      session_id: session, message: answer.content, citations: answer.citations, confidence: "high",
+      source_attribution_unavailable: unavailable,
+    });
   }
   if (pathname.startsWith("/api/")) return reply(404, { detail: "Synthetic route missing" });
   const filename = pathname.startsWith("/assets/") ? pathname.split("/").at(-1) : "index.html";
@@ -194,6 +201,21 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.research-message').length"), 2);
   assert.deepEqual(sends, [{ message: "My new chat", session_id: null }]);
 
+  await evaluate(`(() => {
+    const composer = document.querySelector("textarea");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(composer, "Check missing attribution");
+    composer.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await wait("!document.querySelector('.research-send').disabled", "attribution check ready");
+  await click(".research-send");
+  await contains(".research-attribution-notice", "Source attribution unavailable");
+  assert.equal(await evaluate("document.querySelectorAll('.research-source-card').length"), 0);
+  await command("Page.reload");
+  await contains(".research-thread", "A readable answer without attribution.");
+  await contains(".research-source-card", "Page 7");
+  assert.equal(await evaluate("document.querySelectorAll('.research-attribution-notice').length"), 0);
+  assert.deepEqual(sends.at(-1), { message: "Check missing attribution", session_id: created });
+
   for (const [id, collection] of [[first, "river"], [unauthorized, "coastal"], ["invalid", "coastal"]]) {
     const reads = historyReads.length;
     await navigate(id, collection);
@@ -213,8 +235,8 @@ try {
   await wait("document.querySelectorAll('.research-message').length === 0", "empty chat after deletion");
   await navigate(other, "river");
   await contains(".research-history-error", "This chat is unavailable in this collection.");
-  assert.equal(sends.length, 1);
-  console.log("Passed workspace session restoration, citations, history navigation, one create, and unavailable-session checks.");
+  assert.equal(sends.length, 2);
+  console.log("Passed workspace restoration, citation subsets, missing attribution, history navigation, one create, and unavailable sessions.");
 } finally {
   socket?.close();
   chrome.kill();

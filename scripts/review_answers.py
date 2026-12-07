@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 Nonblank = Annotated[str, StringConstraints(pattern=r"\S")]
 PhysicalPage = Annotated[int, Field(ge=1)]
 Grade = Literal["pass", "fail", "uncertain"]
+SourceID = Annotated[str, StringConstraints(pattern=r"^S[0-9]{1,9}$")]
 
 
 class Record(BaseModel):
@@ -52,6 +53,15 @@ class Review(Record):
     appropriate_refusal: Judgment | None = None
 
 
+class Attribution(Record):
+    prompt_sources: dict[SourceID, Nonblank]
+    emitted: list[SourceID | None]
+    accepted: list[SourceID]
+    rejected: list[SourceID | None]
+    duplicates: list[SourceID]
+    missing: bool
+
+
 class Case(Record):
     case_id: Nonblank
     question: Nonblank
@@ -61,6 +71,7 @@ class Case(Record):
     citations: list[Citation]
     model: ModelMetadata | None = None
     review: Review = Field(default_factory=Review)
+    attribution: Attribution | None = None
 
 
 class SavedCases(Record):
@@ -91,6 +102,17 @@ def validate_identities(cases):
         chunk_ids = [item.chunk_id for item in case.evidence if item.chunk_id is not None]
         if len(set(chunk_ids)) != len(chunk_ids):
             issues.append(f"Case {row}: duplicate evidence chunk_id.")
+        trace = case.attribution
+        if trace is not None:
+            if set(trace.prompt_sources.values()) != set(chunk_ids):
+                issues.append(f"Case {row}: source mapping differs from identified evidence.")
+            accepted_chunks = [trace.prompt_sources.get(ref) for ref in trace.accepted]
+            if None in accepted_chunks or len(set(accepted_chunks)) != len(accepted_chunks):
+                issues.append(f"Case {row}: accepted references must identify distinct prompt chunks.")
+            if len(trace.accepted) != len(case.citations) or (trace.missing and trace.accepted):
+                issues.append(f"Case {row}: attribution and displayed citations disagree.")
+            if not (Counter(trace.accepted + trace.rejected + trace.duplicates) <= Counter(trace.emitted)):
+                issues.append(f"Case {row}: attribution contains references absent from model output.")
     return issues
 
 
@@ -110,6 +132,14 @@ def summarize(cases):
     for dimension, grades in counts.items():
         totals = ", ".join(f"{grade}={grades[grade]}" for grade in ("pass", "fail", "uncertain", "pending"))
         print(f"{dimension}: {totals}")
+    traces = [case.attribution for case in cases if case.attribution is not None]
+    if traces:
+        print(
+            f"Attribution traces: {len(traces)}. Unavailable: {sum(trace.missing for trace in traces)}. "
+            f"Rejected: {sum(len(trace.rejected) for trace in traces)} / "
+            f"{sum(len(trace.emitted) for trace in traces)} emitted. "
+            f"Duplicates: {sum(len(trace.duplicates) for trace in traces)}."
+        )
 
 
 def main(argv=None):

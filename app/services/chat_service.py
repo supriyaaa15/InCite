@@ -1,4 +1,5 @@
 import enum
+import re
 import time
 import uuid
 
@@ -47,6 +48,11 @@ class AnswerWithReasoning(BaseModel):
     has_supported_answer: bool = Field(
         default=False, description="True only if the response answers the question with the supplied evidence. False for an insufficient-evidence response."
     )
+    used_source_ids: list[str] = Field(
+        default_factory=list,
+        description="IDs of supplied passages that materially support the answer, such as S1. "
+        "Include all necessary passages and return an empty list when unsupported.",
+    )
     follow_up_questions: list[str] = Field(
         default_factory=list,
         description=(
@@ -68,6 +74,12 @@ class AnswerWithReasoning(BaseModel):
     @classmethod
     def require_explicit_support(cls, value):
         return value is True
+
+    @field_validator("used_source_ids", mode="before")
+    @classmethod
+    def preserve_usable_answer(cls, value):
+        # Keep malformed entries distinguishable without retaining arbitrary objects.
+        return [item if isinstance(item, str) else "" for item in value] if isinstance(value, list) else [""]
 
 
 def get_owned_session(db: Session, user_id: uuid.UUID, session_id: uuid.UUID) -> ChatSession:
@@ -91,7 +103,7 @@ def delete_session(db: Session, user_id: uuid.UUID, session_id: uuid.UUID) -> No
     chat_repository.delete_session(db, session)
 
 
-def _try_model(model_name: str, prompt: str) -> tuple[str, str, list[str], bool]:
+def _try_model(model_name: str, prompt: str) -> tuple[str, str, list[str], bool, list[str]]:
     """
     One attempt against one model. Tries structured output first; if that
     fails to parse (not necessarily an API error — could just be the
@@ -114,7 +126,7 @@ def _try_model(model_name: str, prompt: str) -> tuple[str, str, list[str], bool]
         result = parse_structured_content(content, AnswerWithReasoning)
         if result is None and content:
             content, _ = separate_follow_up_section(content)
-            return content, "", [], False
+            return content, "", [], False, []
 
     if result is None or not result.answer.strip():
         raise ValueError("Model returned an empty response.")
@@ -123,17 +135,17 @@ def _try_model(model_name: str, prompt: str) -> tuple[str, str, list[str], bool]
         unique_questions([*result.follow_up_questions, *embedded], exclude=questions_already_in_answer(answer))
         if result.has_supported_answer else []
     )
-    return answer, result.reasoning.strip(), follow_up_questions, result.has_supported_answer
+    return answer, result.reasoning.strip(), follow_up_questions, result.has_supported_answer, result.used_source_ids
 
 
-def _invoke_with_fallback(prompt: str) -> tuple[str | None, str, list[str], bool, str]:
+def _invoke_with_fallback(prompt: str) -> tuple[str | None, str, list[str], bool, list[str], str]:
     """
     Tries LLM_MODEL first, then each of LLM_FALLBACK_MODELS in order.
     One retry per model for transient errors (503, timeout) with a short
     backoff; quota errors (429/RESOURCE_EXHAUSTED) skip straight to the
     next model, since retrying the same exhausted model can't help.
 
-    Returns (answer, reasoning, follow_up_questions, supported, model_used).
+    Returns (answer, reasoning, follow_up_questions, supported, used_source_ids, model_used).
     answer is None only if every model in the chain failed — the caller
     is responsible for turning that into a user-facing message, this
     function never raises for an exhausted chain.
@@ -157,7 +169,7 @@ def _invoke_with_fallback(prompt: str) -> tuple[str | None, str, list[str], bool
                     continue
                 break  # unrecognized error, or out of retries — try the next model anyway
 
-    return None, "", [], False, ""
+    return None, "", [], False, [], ""
 
 
 def _fallback_reasoning(citations: list[dict]) -> str:
@@ -195,13 +207,45 @@ def _no_confidence_answer() -> tuple[str, str]:
     )
 
 
-def _generate_answer(
-    question: str, citations: list[dict], recent_user_messages: list[str]
-) -> tuple[str, str, list[str], bool, str]:
-    """
-    Returns (answer, reasoning, follow_up_questions, supported, model_used).
+def _chunk_id(citation: dict) -> str:
+    return f"{citation['document_id']}_p{citation['page_number']}_c{citation['chunk_index']}"
 
-    citations here are already filtered (filter_citations() has run in
+
+def _validate_source_ids(prompt_sources: dict[str, dict], used_source_ids: list[str], supported: bool):
+    mapping = {source_id: _chunk_id(chunk) for source_id, chunk in prompt_sources.items()}
+    selected = []
+    accepted = []
+    rejected = []
+    duplicates = []
+    emitted = []
+    seen_chunks = set()
+    for source_id in used_source_ids:
+        # Diagnostics keep ID-shaped references but redact arbitrary model text.
+        safe_id = source_id if re.fullmatch(r"S[0-9]{1,9}", source_id) else None
+        emitted.append(safe_id)
+        if source_id not in mapping:
+            rejected.append(safe_id)
+        elif supported:
+            chunk_id = mapping[source_id]
+            if chunk_id in seen_chunks:
+                duplicates.append(source_id)
+            else:
+                seen_chunks.add(chunk_id)
+                accepted.append(source_id)
+                selected.append(prompt_sources[source_id])
+    return selected, {
+        "prompt_sources": mapping, "emitted": emitted, "accepted": accepted,
+        "rejected": rejected, "duplicates": duplicates, "missing": supported and not selected,
+    }
+
+
+def _generate_answer(
+    question: str, prompt_sources: dict[str, dict], recent_user_messages: list[str]
+) -> tuple[str | None, str, list[str], bool, list[str], str]:
+    """
+    Returns (answer, reasoning, follow_up_questions, supported, used_source_ids, model_used).
+
+    Prompt sources are already filtered (filter_citations() has run in
     send_message before this is called) — every chunk weak enough to be
     noise has already been removed, so everything reaching the prompt is
     something worth answering from.
@@ -218,7 +262,8 @@ def _generate_answer(
         history_block = f"Earlier user messages:\n{turns}\n\n"
 
     context = "\n\n---\n\n".join(
-        f"[Page {c['page_number']}, {c['document_name']}]\n{c['chunk_text']}" for c in citations
+        f"[{source_id}] [Page {c['page_number']}, {c['document_name']}]\n{c['chunk_text']}"
+        for source_id, c in prompt_sources.items()
     )
     prompt = f"""{history_block}You are answering the user's latest question using ONLY the context below.
 
@@ -247,7 +292,11 @@ use LaTeX syntax (no dollar signs, no backslash-commands like \\Sigma or
 \\sqrt). The person reading this cannot render LaTeX.
 
 For structured output, set has_supported_answer to true only when the
-response answers the question with the provided excerpts. When further
+response answers the question with the provided excerpts. In used_source_ids,
+list only the source labels (such as S1) that materially support the answer.
+Include the passages needed to support all material claims. Do not select
+a passage merely because it is in the context or invent any labels.
+Return an empty used_source_ids list when the answer is unsupported. When further
 exploration would be useful, supply up to three grounded questions in the
 follow_up_questions field only. Never include a follow-up section in the
 answer Markdown. Do not repeat the current or earlier user questions.
@@ -260,20 +309,7 @@ Context:
 
 Question: {question}"""
 
-    answer, reasoning, follow_up_questions, supported, model_used = _invoke_with_fallback(prompt)
-
-    if answer is None:
-        return (
-            "The AI service is temporarily unavailable. Please try again later.",
-            "",
-            [],
-            False,
-            "",
-        )
-
-    if supported and not reasoning:
-        reasoning = _fallback_reasoning(citations)
-    return answer, reasoning, follow_up_questions, supported, model_used
+    return _invoke_with_fallback(prompt)
 
 
 # Shown when a RECOMMEND or COMPARE request arrives but the collection
@@ -386,14 +422,15 @@ def send_message(
     collection_id: uuid.UUID,
     message_text: str,
     session_id: uuid.UUID | None,
-) -> tuple[ChatSession, str, str, list[dict], str | None, list[str], list, list, bool]:
+) -> tuple[ChatSession, str, str, list[dict], str | None, list[str], list, list, bool, bool]:
     """
     Full chat orchestration: classify intent, retrieve, branch to the right
     generator (QUESTION → _generate_answer, RECOMMEND/COMPARE → comparison_service),
     persist, and return.
 
     Returns (session, answer, reasoning, public_citations, confidence,
-    follow_up_questions, recommended_documents, comparison_sections, is_conversational).
+    follow_up_questions, recommended_documents, comparison_sections, is_conversational,
+    source_attribution_unavailable).
 
     Confidence is None for RECOMMEND and COMPARE with eligible evidence.
     An empty result uses the same refusal for all intents.
@@ -423,7 +460,7 @@ def send_message(
 
     if reply is not None:
         chat_repository.create_message(db, session.id, role=MessageRole.assistant, content=reply, citations=[])
-        return session, reply, "", [], None, [], [], [], True
+        return session, reply, "", [], None, [], [], [], True, False
 
     # ── Intent classification ───────────────────────────────────────────
     intent = classify_intent(message_text, recent_user_messages)
@@ -460,6 +497,7 @@ def send_message(
     model_used = ""
     supported = False
     associated_citations = []
+    attribution = None
     reasoning = ""
     confidence = None
     follow_up_questions = []
@@ -495,14 +533,16 @@ def send_message(
         if not filtered_citations:
             answer, _ = _no_confidence_answer()
         else:
-            answer, reasoning, follow_up_questions, supported, model_used = _generate_answer(
-                message_text, filtered_citations, recent_user_messages
+            prompt_sources = {f"S{index}": chunk for index, chunk in enumerate(filtered_citations, 1)}
+            answer, reasoning, follow_up_questions, supported, used_source_ids, model_used = _generate_answer(
+                message_text, prompt_sources, recent_user_messages
             )
-            if not model_used:
+            if answer is None:
+                answer = "The AI service is temporarily unavailable. Please try again later."
                 confidence = "error"
-                supported = False
-            elif supported:
-                associated_citations = filtered_citations
+            associated_citations, attribution = _validate_source_ids(prompt_sources, used_source_ids, supported)
+            if supported:
+                reasoning = (reasoning or _fallback_reasoning(associated_citations)) if associated_citations else ""
                 top_score = max(c["score"] for c in filtered_citations)
                 if top_score >= settings.HIGH_CONFIDENCE_THRESHOLD:
                     confidence = "high"
@@ -541,9 +581,7 @@ def send_message(
     # Logged from the ORIGINAL unfiltered citations, deliberately — this
     # table exists for debugging retrieval quality, so it should show
     # everything that came back, not just what survived filtering.
-    retrieved_chunk_ids = [
-        f"{c['document_id']}_p{c['page_number']}_c{c['chunk_index']}" for c in citations
-    ]
+    retrieved_chunk_ids = [_chunk_id(c) for c in citations]
 
     query_log_repository.create(
         db,
@@ -554,6 +592,8 @@ def send_message(
         response_time_ms=retrieval_time_ms + llm_time_ms,
         llm_model=model_used or settings.LLM_MODEL,  # log which model actually answered
     )
+    if attribution is not None:
+        logger.debug("Q&A source attribution for message %s: %s", assistant_message.id, attribution)
 
     return (
         session,
@@ -565,4 +605,5 @@ def send_message(
         recommended_documents,
         comparison_sections,
         False,
+        attribution is not None and attribution["missing"],
     )

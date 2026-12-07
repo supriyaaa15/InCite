@@ -13,6 +13,7 @@ export default function WorkspaceMessage({ message, replyNumber, selected, onSho
           {failed && <p className="research-answer-notice" role="status">Answer unavailable</p>}
           {insufficient && <p className="research-answer-notice">Insufficient document evidence</p>}
           <div className="markdown-body"><WorkspaceMarkdown omitAnswerLabel>{message.content}</WorkspaceMarkdown></div>
+          {message.source_attribution_unavailable && <p className="research-attribution-notice">Source attribution unavailable</p>}
         </>
       ) : <p className="research-user-content">{message.content}</p>}
 
