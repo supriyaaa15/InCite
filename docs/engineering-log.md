@@ -874,3 +874,28 @@ not address unselected supporting passages, the support gate for
 partially answerable replies, or factual accuracy. No live calls or
 production changes were made. See the [excerpt comparison protocol](answer-evaluation.md#fixed-source-excerpt-comparison)
 for the setup and local timing results.
+
+## Retrieval depth sensitivity
+
+Retain K=5 as the hybrid Q&A default. The offline sweep used 18 pilot and
+12 held-out questions at depths 3, 5, 10, and 15. Eight timed repetitions
+per question and depth yielded 960 timed retrievals after 120 warm-ups.
+The run reused the archived corpus and MiniLM model with a disposable
+Chroma clone and read-only SQL eligibility checks.
+
+K=3 lost five known fully relevant pilot passages and two held-out
+passages relative to K=5. K=10 and K=15 gained four and five on the pilot.
+Each gained one and lost one on the holdout. The deeper settings increased
+the observed p95 and raised mean estimated context tokens to about 1.9
+and 2.9 times. Their wider vector and BM25 candidate pools also changed
+RRF order within the first five. The 0.05 filter removed zero passages,
+and Q&A has no separate local context-token cap.
+
+All judgments remain AI-assisted and provisional, with zero
+human-reviewed questions. The deeper ranks contain many unjudged
+passages. Historical K=5 order only partially reproduced, and MiniLM token
+estimates apply to the source block without measuring provider tokens.
+The sweep supports keeping the current default for this workload and
+does not establish generated answer quality improvements. See the
+[retrieval evaluation guide](retrieval-evaluation.md#retrieval-depth-sensitivity)
+for the separate result sets, methodology, and limitations.

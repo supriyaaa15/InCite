@@ -90,3 +90,75 @@ Use identical questions, index versions, eligibility checks, and retrieval depth
 Use the [benchmark CLI](../README.md#running-the-retrieval-benchmark) with approved labeled inputs. Use a separate single-mode run for vector and hybrid. The comparison flag runs all three modes. The runner requires a depth of at least five and rejects logged retrieval failures and unexpected fallbacks. A valid empty result is a miss. The two-mode held-out pilot used a separate discovery run, then scored the saved rankings after checking every returned label.
 
 Record cold and warm latency separately on the same hardware. Warm each mode and rotate the mode order for paired timing. Record query count alongside nearest-rank p50 and p95. Keep returned IDs and per-question results outside Git. See [ADR 007](decisions/007-hybrid-retrieval-default.md) for the provisional findings.
+
+## Retrieval depth sensitivity
+
+The offline sweep compared K=3, 5, 10, and 15 across 18 pilot and 12
+held-out questions. Eight timed repetitions per question and depth yielded
+960 timed retrievals after 120 warm-ups. Depth order rotated between
+repetitions. The run used the production hybrid path, cached MiniLM weights,
+a disposable copy of the archived Chroma index, and read-only PostgreSQL
+eligibility checks. Chunking, RRF, thresholds, and labels were held fixed.
+All runs stayed in hybrid mode, and rankings were stable within the process.
+Each depth has 144 pilot and 96 held-out latency samples.
+
+Recall, MRR, and hit rate credit known fully relevant passages. Binary
+precision divides known fully relevant hits by the requested depth, so it
+is a lower bound conditional on the existing labels. Graded nDCG uses the
+fixed judged pool for its ideal ranking and gains of 3, 1, and 0 for fully
+relevant, partially relevant, and irrelevant results. Unjudged passages keep
+their ranks and receive no observed gain. All 228 judgment references
+matched the archived index. **All relevance judgments remain AI-assisted
+and provisional, with zero human-reviewed questions.**
+
+### Pilot results
+
+| K | Recall@K | Precision@K | MRR@K | nDCG@K | Hit rate | p50 / p95 ms | Mean returned / kept | Mean context tokens |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 75.7% | 51.9% | .852 | .842 | 88.9% | 266 / 1,279 | 3 / 3 | 1,845 |
+| 5 | 89.8% | 36.7% | .874 | .847 | 100% | 272 / 1,105 | 5 / 5 | 3,040 |
+| 10 | 95.9% | 20.6% | .828 | .857 | 100% | 262 / 1,206 | 10 / 10 | 5,875 |
+| 15 | 97.8% | 14.1% | .828 | .868 | 100% | 280 / 1,445 | 15 / 15 | 8,663 |
+
+### Held-out results
+
+| K | Recall@K | Precision@K | MRR@K | nDCG@K | Hit rate | p50 / p95 ms | Mean returned / kept | Mean context tokens |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 83.3% | 36.1% | .833 | .805 | 91.7% | 333 / 1,102 | 3 / 3 | 1,746 |
+| 5 | 91.7% | 25.0% | .833 | .821 | 100% | 300 / 1,246 | 5 / 5 | 3,013 |
+| 10 | 91.7% | 12.5% | .863 | .833 | 100% | 284 / 1,522 | 10 / 10 | 5,740 |
+| 15 | 91.7% | 8.3% | .868 | .833 | 100% | 295 / 1,593 | 15 / 15 | 8,678 |
+
+Compared with the K=5 result sets, K=3 gained no fully relevant passages
+and lost five on the pilot and two on the holdout. Two pilot questions
+and one held-out question lost their only known relevant hit. K=10 gained
+four fully relevant pilot passages and K=15 gained five, with no pilot
+losses at either depth. Both deeper settings gained one and lost one on
+the holdout. K=10 introduced 16 judged-irrelevant and 65 unjudged pilot
+passages, and nine judged-irrelevant and 53 unjudged held-out passages.
+At K=15, 151/270 pilot slots and 113/180 held-out slots were unjudged.
+This incomplete coverage leaves the relevance of much of the added
+context unknown.
+
+The candidate cap is four times K for each retriever, yielding budgets of
+12, 20, 40, and 60 per vector and BM25 search. Changing those pools can
+alter which chunks receive both RRF contributions. At K=10 and K=15 the
+top-five order differed from K=5 for five pilot and six held-out questions.
+The RRF constant stayed at 60. The 0.05 score filter removed zero returned
+passages. Q&A has no separate local context-token cap, so every returned
+passage entered the estimated source block. Token estimates use MiniLM
+WordPiece without truncation and include source labels and separators.
+They exclude instructions and conversation history and do not measure
+provider token counts.
+
+K=5 remains the production default. It kept a known relevant hit for all
+30 questions. K=10 and K=15 used about 1.9 and 2.9 times as many estimated
+context tokens and increased the observed p95 in both batches, with no
+net held-out gain in fully relevant passages. Median latency showed no
+clear depth trend. These are warm, local retrieval timings. The new
+K=5 run matched historical rank order for 15/18 pilot and 8/12 held-out
+questions, so the comparison uses the new run at every depth. The
+same-corpus holdout, incomplete labels, and local timing limit how far
+this recommendation generalizes. The benchmark does not establish
+improvements in generated answer quality. Raw timings, ranks, and
+judgment data remain private outside Git.
