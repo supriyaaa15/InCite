@@ -9,8 +9,8 @@ to the model. **Claim-level support** means the passage actually supports a
 statement the answer makes. The first can be tested with synthetic documents and
 a mocked model. The second requires reading the answer and evidence. A genuine
 card can accompany an unsupported claim or an incorrect inline page reference.
-Normal Q&A shows cards from the filtered prompt evidence when a model returns
-an answer. An empty or below-threshold result produces a refusal with no
+For supported Q&A replies, cards use the model's validated selections from
+filtered prompt evidence. An empty or below-threshold result produces a refusal with no
 cards. If every provider attempt fails, the error response and its saved
 history entry carry no cards. Internal query logs still retain retrieved IDs
 for debugging.
@@ -105,6 +105,79 @@ PostgreSQL and Chroma and a mocked provider. The API and history were verified
 end to end, and the frontend rendering path was inspected in source. See the
 [engineering log](engineering-log.md#model-selected-qa-citation-attribution)
 for verification of model-selected attribution.
+
+## Paired citation-quality pilot
+
+Eleven frozen questions covered focused, multi-passage, partially answerable,
+and unsupported requests from one Bitcoin book. Each pair used the same
+saved answer, hybrid Top-K 5 prompt evidence, model configuration, support
+gate, and excerpt formatter. One display exposed every eligible prompt
+passage when the gate was open. The other exposed the validated selections
+from that same response. Each pair required one generation.
+
+Three original requests succeeded and eight returned HTTP 429 under the
+provider's 8,000-token-per-minute limit. A separately approved continuation
+sent each rate-limited case once with at least 65 seconds between attempts.
+All eight succeeded with the original request bytes. Separate journals
+preserve both runs. The source-sharing screen missed published sample
+recovery codes in one payload. That screening gap remains relevant to any
+future approval of excerpts containing examples.
+
+All judgments were **AI-assisted and provisional**. Zero cases were
+human-reviewed. All-passage versus model-selected results were:
+
+- Full-chunk precision 23/40 (57.5%) versus 16/16 (100%).
+- Displayed-excerpt precision 16/40 (40%) versus 11/16 (68.8%).
+- Full-chunk completeness 33/41 (80.5%) versus 30/41 (73.2%).
+- Displayed-excerpt completeness 10/41 (24.4%) versus 7/41 (17.1%).
+- Essential coverage 6/6 with full chunks and 2/6 with displayed excerpts
+  under both policies. Unsupported-answer leakage was 0/2 under both.
+
+Model selection removed 24 of 40 cards. There were no invalid references
+among 18 emitted and no missing attributions among the eight eligible
+replies. Six of 36 prompt-supported claims lacked adequate selected
+full-chunk support. Three losses came from the selected subset and three
+from a partially answerable response whose model support flag closed the
+gate for both displays.
+
+The pilot did not meet its provisional rule. Excerpt precision rose and
+there was no additional loss of essential coverage, but mean per-case
+excerpt completeness fell 5.93 percentage points against a five-point
+tolerance. A zero-card refusal contributes no precision or completeness
+denominator. A zero-card reply that makes material claims contributes
+zero completeness. The one-book, one-model sample is too small for
+general conclusions. Valid references establish prompt membership, and
+some answers still contain overbroad or incorrect claims. Raw material
+and review files remain private.
+
+### Fixed-source excerpt comparison
+
+The current selector ranks single sentences by distinct question-word
+overlap, keeps the first tie, and truncates after ranking. It can select
+a sentence that names the topic while omitting the detail used to answer.
+It can also reward matching words beyond the text ultimately shown.
+
+An offline variant ranked one sentence or two adjacent sentences by
+question-word overlap plus twice the answer-word overlap. It scored the
+visible candidate text, kept a 220-character limit, and preserved source
+wording with whitespace normalization and an ellipsis when clipped. No
+answer, evidence, support gate, source ID, or page metadata changed.
+The production baseline reproduced all 16 saved cards exactly.
+
+With AI-assisted judgments and zero human reviews, excerpt precision
+rose from 11/16 to 14/16 and claim completeness from 7/41 to 8/41.
+Essential multi-passage excerpt coverage fell from 2/6 to 1/6. One
+candidate replaced a direct example about a Bitcoin change output with a
+cash analogy that no longer established the essential claim. The same
+answer gained support for a different claim, so its completeness count
+alone hid the regression. The current selector remains in use.
+
+Mean excerpt length moved from 173.3 to 184.3 characters. In a warmed
+local benchmark of eight card-bearing replies with 160 runs per arm and
+reply, median time to format the cards moved from 1.23 to 2.09 ms
+(p95 from 2.36 to 3.75 ms). These are local selector measurements.
+The comparison reused the same pilot cases and evidence for an exploratory
+AI review. It cannot establish general quality or factual accuracy.
 
 ## Save a private batch
 

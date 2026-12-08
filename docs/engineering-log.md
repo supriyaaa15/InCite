@@ -833,3 +833,44 @@ The replies displayed three and two source cards, respectively. This confirms
 that the running application can display a selected subset. The smoke test did
 not measure citation precision or completeness or independently verify the
 answer claims.
+
+## Paired citation-quality pilot
+
+The eleven-case pilot compared all eligible prompt passages with the
+model-selected subset using one saved answer per case, a common support
+gate, and the same excerpt formatter. Eight original attempts hit the
+provider's tokens-per-minute limit. All eight succeeded in a separately
+authorized continuation with at least 65 seconds between requests and
+separate attempt journals. All judgments are AI-assisted and provisional.
+Zero cases have been human-reviewed.
+
+Selection reduced the cards from 40 to 16 and increased displayed-excerpt
+precision from 40% to 68.8%. Mean per-case excerpt completeness dropped
+5.93 percentage points, exceeding the five-point tolerance. Both policies
+retained 6/6 essential claims in their full chunks and displayed excerpts
+that covered only 2/6. Some supporting chunks were never selected. One
+partially answerable response contained grounded claims, but its support
+flag withheld citations in both arms. Evidence selection and excerpt
+fidelity do not establish factual accuracy.
+
+One approved book excerpt contained published sample recovery codes that
+the initial screen missed. The source-sharing review should inspect example
+tables as well as identifiers and credential-shaped strings. No sample
+values or private captures are published here. The paired protocol and
+denominators are in the [answer-evaluation guide](answer-evaluation.md#paired-citation-quality-pilot).
+
+### Offline excerpt selection
+
+The existing question-overlap formatter can prefer topic words to the
+answer's supporting details. The offline answer-aware variant added
+answer-word overlap and an optional adjacent sentence within a fixed
+length budget. It changed nine of 16 excerpts while preserving the
+selected source IDs, metadata, and full-chunk judgments.
+
+Provisional excerpt precision improved from 68.8% to 87.5%, and completeness
+rose by one claim out of 41. Essential excerpt coverage fell from 2/6 to
+1/6, so retain the current formatter. The fixed-source comparison did
+not address unselected supporting passages, the support gate for
+partially answerable replies, or factual accuracy. No live calls or
+production changes were made. See the [excerpt comparison protocol](answer-evaluation.md#fixed-source-excerpt-comparison)
+for the setup and local timing results.
