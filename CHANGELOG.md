@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Operations
+
+- Added privacy-safe JSON logs, server-generated request references, stage timings, and worker attempt events.
+- Bounded provider execution with a shared retry and fallback policy across research answers, comparisons, and recommendations.
+- Distinguished dependency outages from insufficient evidence. Readiness checks now return redacted HTTP 503 responses on failure.
+
 ### Chat
 
 - Supported Q&A replies cite only the passages the model selects from its prompt. The backend validates those references and saves the resulting cards. If attribution is unavailable, the answer stays visible with a notice on the live reply. Reopened chats restore saved cards.

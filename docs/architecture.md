@@ -102,7 +102,61 @@ The API commits deletion intent to PostgreSQL before acknowledging the request. 
 
 Run one application process and one replica per embedded Chroma store on local persistent storage with working OS locks. The backend Dockerfile sets `--workers 1` explicitly, including when `WEB_CONCURRENCY` is set. Persist both Chroma and uploads across deployments and supply credentials through the runtime environment. The frontend can be built separately with Vite and configured through `VITE_API_BASE_URL` and backend CORS settings.
 
-For upgrades, stop old writers, back up PostgreSQL, Chroma, and uploads, then run `alembic upgrade head` against the intended database. Confirm the revision before starting the new process. Check the three health response bodies and confirm that due cleanup resumes.
+For upgrades, stop old writers, back up PostgreSQL, Chroma, and uploads, then run `alembic upgrade head` against the intended database. Confirm the revision before starting the new process. Check the liveness and dependency health status codes and confirm that due cleanup resumes.
+
+### Operational diagnostics
+
+Run `docker compose logs --tail 100 app` to inspect recent application logs. Use
+`docker compose logs --follow app` to follow new events. Search for the request
+reference shown in the interface or returned in the `X-Request-ID` response
+header. InCite creates a new ID for each request, including preflights and
+errors, exposes it through CORS, and ignores client-supplied IDs.
+
+Application events use standard-library JSON logging on stdout. Set
+`LOG_LEVEL` to control verbosity. The default is `INFO`. Request completion
+records include method, route template, status and elapsed time. Retrieval
+records include requested and actual modes, counts, stage timings and safe
+degradation or dependency codes. Provider records include requested model,
+responding model when available, format, attempt, status, outcome and duration.
+Ingestion and deletion cleanup record per-attempt operation IDs and timings.
+Operational logs omit request URLs, credentials, filenames, questions,
+answers, passages, raw provider bodies and raw exceptions. Third-party log
+output is suppressed by application logging configuration. The restricted
+database query log still records retrieval evaluation data. Its write is
+best-effort, reuses the request database session after chat persistence, and
+rolls back independently on failure. An empty model field means no model answered.
+
+The application owns provider fallback. The SDK sends once per attempt and
+redirect following is disabled. The defaults are a 5-second connection
+timeout, a 30-second wall-clock limit per attempt, a 45-second shared
+generation deadline and four sends across all configured models and formats.
+The remaining deadline can shorten an attempt. A shared-key authentication
+failure or permanent configuration error ends the chain. Rate limits,
+connection errors, timeouts and upstream failures can advance to the next
+model without a same-model retry or an inline wait for a rate-limit reset.
+Q&A can try plain output after an output-format failure. Comparison and
+recommendation require usable structured output. The request thread stops
+waiting at the attempt deadline, including when DNS cleanup outlasts it.
+A cancelled call can still have reached the provider. The generation budget
+does not include retrieval, database persistence, or response rendering.
+
+`GET` and `HEAD /health` indicate process liveness. `/health/db` runs a
+PostgreSQL probe and `/health/chroma` checks the shared Chroma client heartbeat.
+An unavailable probe returns a redacted `503`. The Chroma heartbeat does not
+verify index contents. Neither probe calls the LLM.
+
+A known retrieval dependency outage before turn persistence returns a safe
+`503`. A missing Chroma index for a collection with ready documents is
+treated as unavailable. Successful empty retrieval still produces an evidence refusal. BM25
+and reranking degradation retain their existing ranking fallbacks.
+A saved provider failure uses the existing HTTP 200 chat shape with
+`confidence="error"` and no citations or follow-ups. User authentication
+retains its own status handling. Unexpected exceptions return a generic
+`500`, with a live request reference where possible. The interface advises
+checking history before resending when the save outcome is uncertain. Request
+references on failed replies are live-only. Operational logging does not
+provide cross-restart tracing, log retention, or idempotent chat submission.
+Provider attempts use direct connections with a fresh HTTP client per attempt.
 
 ## Known limits and future proposals
 

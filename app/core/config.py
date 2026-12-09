@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     Never hardcode these values anywhere else in the app — import settings instead.
     """
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     # Database
     DATABASE_URL: str = "postgresql://incite:incite@localhost:5432/incite"
@@ -64,9 +64,19 @@ class Settings(BaseSettings):
     # LLM — Groq provider
     GROQ_API_KEY: str  # required — no default, app won't start without it in .env
     LLM_MODEL: str = "openai/gpt-oss-120b"
-    # Comma-separated, tried in order if LLM_MODEL hits a quota/rate limit
-    # or a transient error. Each model is attempted via chat_service._invoke_with_fallback().
+    # Comma-separated fallback models, considered within the shared attempt budget.
     LLM_FALLBACK_MODELS: str = "openai/gpt-oss-20b,qwen/qwen3.8-27b"
+    LLM_CONNECT_TIMEOUT_SECONDS: float = Field(5, gt=0, le=30)
+    LLM_ATTEMPT_TIMEOUT_SECONDS: float = Field(30, gt=0, le=60)
+    LLM_TOTAL_TIMEOUT_SECONDS: float = Field(45, gt=0, le=120)
+    LLM_MAX_ATTEMPTS: int = Field(4, ge=1, le=8)
+
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    @field_validator("LOG_LEVEL", mode="before")
+    @classmethod
+    def normalize_log_level(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
 
     # Storage
     UPLOAD_DIR: str = "./uploads"

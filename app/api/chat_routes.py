@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -8,8 +9,9 @@ from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.chat import ChatRequest, ChatResponse, ChatSessionResponse, MessageResponse
 from app.services import chat_service
-from app.services.chat_service import ChatSessionNotFoundError, SessionCollectionMismatchError
+from app.services.chat_service import ChatSessionNotFoundError, ChatStorageUnavailable, SessionCollectionMismatchError
 from app.services.collection_service import CollectionNotFoundError
+from app.services.retrieval_service import RetrievalUnavailable
 
 router = APIRouter(tags=["chat"])
 
@@ -40,6 +42,10 @@ def send_message(
             message_text=payload.message,
             session_id=payload.session_id,
         )
+    except RetrievalUnavailable:
+        raise HTTPException(status_code=503, detail="Document search is temporarily unavailable. Please try again later.") from None
+    except ChatStorageUnavailable:
+        raise HTTPException(status_code=503, detail="Chat is temporarily unavailable. Please try again later.") from None
     except CollectionNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found")
     except ChatSessionNotFoundError:
@@ -51,7 +57,9 @@ def send_message(
         )
 
     return ChatResponse(
-        session_id=session.id,
+        # Rollback of a failed diagnostic write may expire ORM attributes.
+        # The persisted session identity is available without a database read.
+        session_id=inspect(session).identity[0],
         message=answer,
         reasoning=reasoning,
         citations=citations,

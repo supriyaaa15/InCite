@@ -24,6 +24,7 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 import fitz
 import httpx
+from groq import APIStatusError
 from jose import jwt
 from requests.adapters import HTTPAdapter
 from sqlalchemy import event, select, text
@@ -1055,30 +1056,35 @@ def test_http_saves_selected_sources_and_keeps_full_retrieval_log(corpus, monkey
     assert log.similarity_scores == [item["score"] for item in evidence]
 
 
-def test_http_provider_failure_does_not_publish_or_save_citation_cards(corpus, monkeypatch):
+@pytest.mark.parametrize("question", QUESTIONS)
+def test_http_provider_failure_does_not_publish_or_save_citation_cards(corpus, monkeypatch, question):
     monkeypatch.setattr(settings, "RETRIEVAL_MODE", "vector")
     monkeypatch.setattr(settings, "LLM_FALLBACK_MODELS", "")
     prompts = []
 
     def fail(prompt, *args):
         prompts.append(prompt)
-        raise RuntimeError("Synthetic provider failure")
+        request = httpx.Request("POST", "https://example.invalid")
+        raise APIStatusError("Private provider body", response=httpx.Response(401, request=request),
+                             body={"error": {"code": "invalid_api_key"}})
 
-    monkeypatch.setattr(chat_service, "get_llm", lambda model: SimpleNamespace(
-        generate_structured=fail, generate_text=fail,
-    ))
+    for service in (chat_service, comparison_service):
+        monkeypatch.setattr(service, "get_llm", lambda model: SimpleNamespace(
+            generate_structured=fail, generate_text=fail,
+        ))
     headers = auth(corpus.owner_id)
     with TestClient(app) as client:
         response = client.post(f"/collections/{corpus.collection_id}/chat",
-                               headers=headers, json={"message": QUESTIONS[0]})
+                               headers=headers, json={"message": question})
         assert response.status_code == 200, response.text
         body = response.json()
         history = client.get(f"/sessions/{body['session_id']}/messages", headers=headers)
 
-    assert len(prompts) == 2 and all("Synthetic alpha evidence." in prompt for prompt in prompts)
+    assert len(prompts) == 1 and all("Synthetic alpha evidence." in prompt for prompt in prompts)
     assert body["confidence"] == "error"
     assert "Please try again later." in body["message"]
     assert body["citations"] == []
+    assert body["comparison_sections"] == body["recommended_documents"] == []
     assert history.status_code == 200
     assert history.json()[-1]["citations"] == []
     assert set(corpus.db.scalar(
@@ -1148,9 +1154,18 @@ def test_empty_evidence_refuses_without_provider(corpus, monkeypatch, provider, 
     assert provider == []
 
 
+def chat_counts(corpus):
+    sessions = select(ChatSession.id).where(ChatSession.collection_id == corpus.collection_id)
+    return (
+        len(corpus.db.scalars(sessions).all()),
+        len(corpus.db.scalars(select(Message.id).where(Message.session_id.in_(sessions))).all()),
+    )
+
+
 def test_postgres_eligibility_error_rolls_back_and_refuses(corpus, monkeypatch, provider):
     monkeypatch.setattr(settings, "RETRIEVAL_MODE", "vector")
     errors = []
+    before = chat_counts(corpus)
 
     def fail_eligibility(conn, cursor, statement, parameters, context, executemany):
         if statement.startswith("SELECT documents.id, documents.filename "):
@@ -1163,16 +1178,80 @@ def test_postgres_eligibility_error_rolls_back_and_refuses(corpus, monkeypatch, 
     event.listen(engine, "before_cursor_execute", fail_eligibility, retval=True)
     event.listen(engine, "handle_error", observe_error)
     try:
-        result = chat_service.send_message(corpus.db, corpus.owner_id, corpus.collection_id, QUESTIONS[0], corpus.session_id)
+        with pytest.raises(retrieval_service.RetrievalUnavailable):
+            chat_service.send_message(corpus.db, corpus.owner_id, corpus.collection_id, QUESTIONS[0], corpus.session_id)
+        with TestClient(app) as client:
+            result = client.post(f"/collections/{corpus.collection_id}/chat",
+                                 headers=auth(corpus.owner_id), json={"message": QUESTIONS[0]})
     finally:
         event.remove(engine, "handle_error", observe_error)
         event.remove(engine, "before_cursor_execute", fail_eligibility)
-    assert errors == ["22012"]  # PostgreSQL division_by_zero put the transaction in an aborted state.
-    assert result[1] == chat_service._no_confidence_answer()[0]
-    assert result[3] == []
+    assert errors == ["22012", "22012"]
+    assert result.status_code == 503
+    assert result.headers.get("X-Request-ID")
+    assert "temporarily unavailable" in result.json()["detail"]
     assert provider == []
-    assert corpus.db.scalar(select(Message.content).where(Message.session_id == corpus.session_id).order_by(Message.created_at.desc()).limit(1)) == result[1]
+    assert chat_counts(corpus) == before
 
+
+def test_http_chroma_outage_does_not_persist_a_turn(corpus, monkeypatch, provider):
+    before = chat_counts(corpus)
+
+    def unavailable(*args, **kwargs):
+        raise OSError("Private Chroma filesystem path")
+
+    monkeypatch.setattr(retrieval_service, "get_existing_collection_store", unavailable)
+    with TestClient(app) as client:
+        result = client.post(f"/collections/{corpus.collection_id}/chat",
+                             headers=auth(corpus.owner_id), json={"message": QUESTIONS[0]})
+    assert result.status_code == 503
+    assert "Private" not in result.text
+    assert provider == []
+    assert chat_counts(corpus) == before
+
+
+def test_missing_chroma_index_is_unavailable_only_if_documents_are_ready(corpus, monkeypatch, provider):
+    monkeypatch.setattr(retrieval_service, "get_existing_collection_store", lambda *_: None)
+    headers = auth(corpus.owner_id)
+    path = f"/collections/{corpus.collection_id}/chat"
+    payload = {"message": QUESTIONS[0]}
+    before = chat_counts(corpus)
+    with TestClient(app) as client:
+        assert client.post(path, headers=headers, json=payload).status_code == 503
+        assert chat_counts(corpus) == before
+        for key in ("alpha", "beta"):
+            corpus.db.get(Document, corpus.chunks[key][0]).status = DocumentStatus.failed
+        corpus.db.commit()
+        response = client.post(path, headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json()["message"] == chat_service._no_confidence_answer()[0]
+    assert provider == []
+
+
+def test_saved_reply_survives_query_diagnostics_failure(corpus):
+    writes = []
+
+    def fail_diagnostics(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO query_logs"):
+            writes.append(True)
+            return "SELECT 1 / 0", {}
+        return statement, parameters
+
+    headers = auth(corpus.owner_id)
+    event.listen(engine, "before_cursor_execute", fail_diagnostics, retval=True)
+    try:
+        with TestClient(app) as client:
+            result = client.post(f"/collections/{corpus.collection_id}/chat",
+                                 headers=headers, json={"message": QUESTIONS[0]})
+            assert result.status_code == 200
+            data = result.json()
+            history = client.get(f"/sessions/{data['session_id']}/messages", headers=headers).json()
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_diagnostics)
+    assert writes == [True]
+    assert len(history) == 2
+    assert history[-1]["content"] == data["message"]
+    assert data["citations"] and history[-1]["citations"] == data["citations"]
 
 
 @pytest.mark.parametrize(("case", "expected"), [

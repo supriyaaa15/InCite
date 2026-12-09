@@ -30,15 +30,15 @@ partial Chroma and SQL chunks. Errors are logged.
 
 Logging
 -------
-Every failure logs:  document_id, collection_id, filename, error_code,
-elapsed_time, and the full exception with stack trace (server-side only).
-Stack traces are NEVER sent to the frontend.
+Each ingestion attempt logs an operation ID, outcome, and elapsed time.
+Events use safe failure codes and omit filenames, document contents, and
+exception details.
 """
 
-import logging
 import time
 import uuid
 
+from app.core.observability import elapsed_ms, event
 from app.core.chroma_client import get_collection_store, get_existing_collection_store
 from app.core.collection_artifacts import collection_artifact_lock
 from app.core.config import settings
@@ -49,7 +49,6 @@ from app.repositories import chunk_repository, document_repository
 from app.utils.pdf_processing import chunk_text, iter_pages
 from app.utils.upload_errors import UploadErrorCode, UploadValidationError
 
-logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 32
 
@@ -68,10 +67,9 @@ def _require_processing(db, document_id):
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _flush_batch(db, document, batch: list[dict], batch_number: int, embedder):
+def _flush_batch(db, document, batch: list[dict], embedder):
     texts = [c["content"] for c in batch]
 
-    print(f"Encoding batch {batch_number} ({len(texts)} chunks)...")
 
     # -------- Embeddings --------
     t0 = time.perf_counter()
@@ -139,21 +137,14 @@ def _cleanup_partial_data(db, document: Document) -> None:
             if store is not None:
                 store.delete(where={"document_id": str(document.id)})
     except Exception:
-        logger.exception("Cleanup: failed to delete Chroma vectors | document_id=%s", document.id)
+        event("ingestion_partial_cleanup_failed", dependency="chroma")
 
     # --- Postgres ---
     try:
         chunk_repository.delete_by_document(db, document.id)
         db.commit()
-        logger.info(
-            "Cleanup: deleted Postgres chunks | document_id=%s",
-            document.id,
-        )
     except Exception:
-        logger.exception(
-            "Cleanup: failed to delete Postgres chunks | document_id=%s",
-            document.id,
-        )
+        event("ingestion_partial_cleanup_failed", dependency="postgres")
         try:
             db.rollback()
         except Exception:
@@ -182,10 +173,7 @@ def _mark_failed(
         )
     except Exception:
         db.rollback()
-        logger.exception(
-            "Failed to persist failed status | document_id=%s",
-            document.id,
-        )
+        event("ingestion_status_write_failed")
         return
     if marked_failed:
         _cleanup_partial_data(db, document)
@@ -206,8 +194,10 @@ def ingest_document(document_id: str) -> None:
     On failure: document status → failed, error_code and error_message stored,
     partial data cleaned up.
     """
-    logger.info("INGESTION STARTED")
-    print("INGESTION STARTED")
+    operation_id = uuid.uuid4().hex
+    outcome = "failed"
+    error_code = None
+    timings = {}
 
     db = SessionLocal()
     document: Document | None = None
@@ -217,22 +207,12 @@ def ingest_document(document_id: str) -> None:
     try:
         document = document_repository.get_by_id(db, uuid.UUID(document_id))
         if document is None or document.status != DocumentStatus.processing:
-            logger.warning(
-                "Ingestion aborted: document not found (deleted?) | document_id=%s",
-                document_id,
-            )
+            outcome = "skipped"
             return
-        # Keep a loaded snapshot for file access and logging even if cleanup
+        # Keep a loaded snapshot for file access even if cleanup
         # later removes the row. Mutating steps always reload under their guard.
         db.expunge(document)
         db.rollback()
-
-        logger.info(
-            "Ingestion initialised | document_id=%s collection_id=%s filename=%r",
-            document.id,
-            document.collection_id,
-            document.filename,
-        )
 
         # ------------------------------------------------------------------
         # Processing pipeline
@@ -246,7 +226,6 @@ def ingest_document(document_id: str) -> None:
         chunk_count = 0
         batch_buffer: list[dict] = []
         embedder = None
-        batch_number = 0
 
         page_iter = iter_pages(document.file_path)
         while True:
@@ -274,13 +253,10 @@ def ingest_document(document_id: str) -> None:
                     del batch_buffer[:BATCH_SIZE]
 
                     if embedder is None:
-                        print("Getting embedder...")
                         embedder = get_embedder()
-                        print("Embedder loaded")
 
-                    batch_number += 1
                     be, bc, bp = _flush_batch(
-                        db, document, current_batch, batch_number, embedder
+                        db, document, current_batch, embedder
                     )
                     embedding_time += be
                     chroma_upsert_time += bc
@@ -289,16 +265,7 @@ def ingest_document(document_id: str) -> None:
         if chunk_count == 0:
             # The file passed pre-flight validation but yielded no chunks —
             # this can happen with a PDF whose pages are all whitespace.
-            elapsed = time.perf_counter() - total_start
-            logger.warning(
-                "Ingestion failed: no chunks produced | document_id=%s collection_id=%s "
-                "filename=%r error_code=%s elapsed=%.2fs",
-                document.id,
-                document.collection_id,
-                document.filename,
-                UploadErrorCode.NO_EXTRACTABLE_TEXT,
-                elapsed,
-            )
+            error_code = UploadErrorCode.NO_EXTRACTABLE_TEXT.value
             _mark_failed(
                 db,
                 document,
@@ -307,27 +274,19 @@ def ingest_document(document_id: str) -> None:
             )
             return
 
-        print("1. Loaded PDF")
-        print("2. Chunked")
 
         # Flush any remaining batch
         if batch_buffer:
             if embedder is None:
-                print("Getting embedder...")
                 embedder = get_embedder()
-                print("Embedder loaded")
 
-            batch_number += 1
             be, bc, bp = _flush_batch(
-                db, document, batch_buffer, batch_number, embedder
+                db, document, batch_buffer, embedder
             )
             embedding_time += be
             chroma_upsert_time += bc
             postgres_insert_time += bp
 
-        print("Embeddings generated")
-        print("4. Chroma done")
-        print("5. Postgres done")
 
         # ------------------------------------------------------------------
         # Success
@@ -337,46 +296,33 @@ def ingest_document(document_id: str) -> None:
             db, document, DocumentStatus.ready, page_count=page_count
         ):
             raise IngestionCancelled()
-        print("6. Status updated")
         status_update_time = time.perf_counter() - stage_start
-        total_time = time.perf_counter() - total_start
 
         # Invalidate BM25 cache so the next retrieve() rebuilds from the
         # updated Chroma collection that now includes the new chunks.
         from app.core import bm25_store
         bm25_store.invalidate(str(document.collection_id))
 
-        print("DONE")
-        print(f"""
-        ========== INGESTION TIMINGS ==========
-        PDF Loading      : {pdf_loading_time:.2f}s
-        Chunking         : {chunking_time:.2f}s
-        Embeddings       : {embedding_time:.2f}s
-        Chroma Upsert    : {chroma_upsert_time:.2f}s
-        Postgres Insert  : {postgres_insert_time:.2f}s
-        Status Update    : {status_update_time:.2f}s
-        Total            : {total_time:.2f}s
-        ======================================
-        """)
+        outcome = "ready"
+        timings = {
+            "pdf_ms": round(pdf_loading_time * 1000, 2),
+            "chunking_ms": round(chunking_time * 1000, 2),
+            "embedding_ms": round(embedding_time * 1000, 2),
+            "chroma_ms": round(chroma_upsert_time * 1000, 2),
+            "postgres_ms": round(postgres_insert_time * 1000, 2),
+            "status_ms": round(status_update_time * 1000, 2),
+            "pages": page_count, "chunks": chunk_count,
+        }
 
     # ------------------------------------------------------------------
     # Structured failure handling
     # ------------------------------------------------------------------
     except IngestionCancelled:
         db.rollback()
-        logger.info("Ingestion stopped | document_id=%s", document_id)
+        outcome = "cancelled"
 
     except UploadValidationError as exc:
-        elapsed = time.perf_counter() - total_start
-        logger.warning(
-            "Ingestion failed: validation error | document_id=%s collection_id=%s "
-            "filename=%r error_code=%s elapsed=%.2fs",
-            getattr(document, "id", document_id),
-            getattr(document, "collection_id", "unknown"),
-            getattr(document, "filename", "unknown"),
-            exc.error_code,
-            elapsed,
-        )
+        error_code = exc.error_code.value
         db.rollback()
         _mark_failed(db, document, exc.error_code, exc.user_message)
         # Partial Chroma data was cleaned up by _mark_failed → invalidate
@@ -388,17 +334,7 @@ def ingest_document(document_id: str) -> None:
     except MemoryError:
         # Python-catchable OOM.  Infrastructure-level OOMKilled (SIGKILL /
         # exit 137) cannot be caught — the process is already dead by then.
-        elapsed = time.perf_counter() - total_start
-        logger.error(
-            "Ingestion failed: MemoryError | document_id=%s collection_id=%s "
-            "filename=%r error_code=%s elapsed=%.2fs",
-            getattr(document, "id", document_id),
-            getattr(document, "collection_id", "unknown"),
-            getattr(document, "filename", "unknown"),
-            UploadErrorCode.RESOURCE_LIMIT,
-            elapsed,
-            exc_info=True,
-        )
+        error_code = UploadErrorCode.RESOURCE_LIMIT.value
         db.rollback()
         _mark_failed(
             db,
@@ -412,16 +348,7 @@ def ingest_document(document_id: str) -> None:
             bm25_store.invalidate(str(document.collection_id))
 
     except Exception:
-        elapsed = time.perf_counter() - total_start
-        logger.exception(
-            "Ingestion failed: unexpected error | document_id=%s collection_id=%s "
-            "filename=%r error_code=%s elapsed=%.2fs",
-            getattr(document, "id", document_id),
-            getattr(document, "collection_id", "unknown"),
-            getattr(document, "filename", "unknown"),
-            UploadErrorCode.INTERNAL_ERROR,
-            elapsed,
-        )
+        error_code = UploadErrorCode.INTERNAL_ERROR.value
         db.rollback()
         _mark_failed(
             db,
@@ -439,4 +366,8 @@ def ingest_document(document_id: str) -> None:
             if page_iter is not None:
                 page_iter.close()
         finally:
-            db.close()
+            try:
+                db.close()
+            finally:
+                event("ingestion_completed", operation_id=operation_id, outcome=outcome,
+                      error_code=error_code, elapsed_ms=elapsed_ms(total_start), **timings)

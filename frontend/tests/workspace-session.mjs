@@ -33,11 +33,12 @@ const stored = new Map([
 ]);
 const historyReads = [];
 const sends = [];
+const reference = "12345678123456781234567812345678";
 let listReads = 0;
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, "http://127.0.0.1");
-  const reply = (status, body) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+  const reply = (status, body) => res.writeHead(status, { "Content-Type": "application/json", "X-Request-ID": reference }).end(JSON.stringify(body));
   if (pathname === "/api/auth/me") return reply(200, { email: "synthetic@example.test" });
   if (pathname === "/api/collections") return reply(200, []);
   if (pathname === "/api/sessions") {
@@ -66,17 +67,21 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk);
     const payload = JSON.parse(Buffer.concat(chunks));
     sends.push(payload);
+    if (payload.message === "Trigger unavailable search") return reply(503, { detail: "Private database error sentinel" });
+    if (payload.message === "Trigger unexpected failure") return reply(500, { detail: "Private database error sentinel" });
+    const providerFailed = payload.message === "Trigger provider credential failure";
     const session = payload.session_id ?? created;
     if (payload.session_id === null) sessions.unshift({ id: created, collection_id: id, title: payload.message });
     const unavailable = payload.message === "Check missing attribution";
     const answer = {
-      role: "assistant", content: unavailable ? "A readable answer without attribution." : "The new answer is saved.",
-      citations: unavailable ? [] : [citation],
+      role: "assistant", content: providerFailed ? "The AI service is temporarily unavailable. Please try again later."
+        : unavailable ? "A readable answer without attribution." : "The new answer is saved.",
+      citations: unavailable || providerFailed ? [] : [citation],
     };
     stored.set(session, [...(stored.get(session) ?? []), { role: "user", content: payload.message }, answer]);
     await delay(100);
     return reply(200, {
-      session_id: session, message: answer.content, citations: answer.citations, confidence: "high",
+      session_id: session, message: answer.content, citations: answer.citations, confidence: providerFailed ? "error" : "high",
       source_attribution_unavailable: unavailable,
     });
   }
@@ -216,6 +221,33 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.research-attribution-notice').length"), 0);
   assert.deepEqual(sends.at(-1), { message: "Check missing attribution", session_id: created });
 
+  async function sendErrorCase(text) {
+    await evaluate(`(() => {
+      const composer = document.querySelector("textarea");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(composer, ${JSON.stringify(text)});
+      composer.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await wait("!document.querySelector('.research-send').disabled", "error test ready");
+    await click(".research-send");
+  }
+
+  await sendErrorCase("Trigger provider credential failure");
+  await contains(".research-thread", "Request reference: " + reference);
+  await contains(".research-thread", "Answer unavailable");
+  assert.equal(await evaluate("localStorage.getItem('incite_token')"), "synthetic-token");
+  assert.equal(await evaluate("document.querySelector('textarea').value"), "");
+  assert.equal(await evaluate("document.querySelectorAll('.research-source-card').length"), 0);
+
+  await sendErrorCase("Trigger unavailable search");
+  await wait("document.body.textContent.includes('InCite is temporarily unavailable.')", "503 visible");
+  await wait("document.querySelector('textarea').value === 'Trigger unavailable search'", "503 draft restored");
+  assert.equal(await evaluate("document.body.textContent.includes('Private database error sentinel')"), false);
+
+  await sendErrorCase("Trigger unexpected failure");
+  await wait("document.body.textContent.includes('Check chat history before trying again.')", "ambiguous save message");
+  assert.equal(await evaluate("localStorage.getItem('incite_token')"), "synthetic-token");
+  assert.equal(await evaluate("document.body.textContent.includes('Private database error sentinel')"), false);
+
   for (const [id, collection] of [[first, "river"], [unauthorized, "coastal"], ["invalid", "coastal"]]) {
     const reads = historyReads.length;
     await navigate(id, collection);
@@ -235,8 +267,8 @@ try {
   await wait("document.querySelectorAll('.research-message').length === 0", "empty chat after deletion");
   await navigate(other, "river");
   await contains(".research-history-error", "This chat is unavailable in this collection.");
-  assert.equal(sends.length, 2);
-  console.log("Passed workspace restoration, citation subsets, missing attribution, history navigation, one create, and unavailable sessions.");
+  assert.equal(sends.length, 5);
+  console.log("Passed workspace restoration, citation subsets, missing attribution, history navigation, one create, unavailable sessions, provider session preservation, and safe API errors.");
 } finally {
   socket?.close();
   chrome.kill();

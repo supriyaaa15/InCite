@@ -32,12 +32,8 @@ app.services directly.
 """
 
 import argparse
-from contextlib import redirect_stdout
-from io import StringIO
 import json
-import logging
 import math
-import re
 import statistics
 import sys
 import time
@@ -174,21 +170,14 @@ def _binary_metrics(ranked: list[str], expected: set[str]) -> dict:
 
 def _checked_retrieve(service, collection_id, query, db, mode, top_k):
     """Reject logged failures and implicit mode changes before scoring."""
-    trace, warnings = StringIO(), StringIO()
-    handler = logging.StreamHandler(warnings)
-    handler.setLevel(logging.WARNING)
-    service.logger.addHandler(handler)
-    try:
-        with redirect_stdout(trace):
-            results = service.retrieve(collection_id, query, db, top_k=top_k)
-    finally:
-        service.logger.removeHandler(handler)
-    match = re.search(r"^Actual Mode\s*:\s*(.+)$", trace.getvalue(), re.MULTILINE)
-    actual = match[1].strip().split("   [", 1)[0] if match else None
-    # Clean early exits have no mode trace. A logged SQL error is never a miss.
-    if warnings.getvalue() or (actual != mode and (results or actual is not None)):
-        reason = warnings.getvalue().strip() or f"Unexpected retrieval mode: {actual!r}"
-        raise RuntimeError(reason)
+    reports = []
+    results = service.retrieve(collection_id, query, db, top_k=top_k, report=reports.append)
+    if len(reports) != 1:
+        raise RuntimeError("Retrieval did not report its execution mode.")
+    report = reports[0]
+    actual = report["actual_mode"]
+    if report["outcome"] not in {"ok", "empty"} or actual != mode:
+        raise RuntimeError("Retrieval failed or did not run in the requested mode.")
     return results, actual
 
 

@@ -37,6 +37,8 @@ from typing import Optional
 from rank_bm25 import BM25Okapi
 from sqlalchemy.orm import Session
 
+from app.core.observability import event
+
 logger = logging.getLogger(__name__)
 
 # ── Internal types ────────────────────────────────────────────────────────────
@@ -221,12 +223,7 @@ def _build_index(
             docs = document_repository.get_by_ids(db, doc_uuids)
             filename_by_id = {str(d.id): d.filename for d in docs}
         except Exception:
-            logger.exception(
-                "BM25 build: Postgres fallback for document names failed | "
-                "collection_id=%s — 'unknown document' will be used for %d chunk(s)",
-                collection_id,
-                len(needs_resolution),
-            )
+            event("bm25_document_metadata_unavailable")
 
     # ── Assemble parallel arrays ──────────────────────────────────────────
     corpus: list[str] = []

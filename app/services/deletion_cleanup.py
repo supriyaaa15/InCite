@@ -3,12 +3,15 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-import logging
 import re
 
 from sqlalchemy import delete, func, or_, select
 
 from app.core import bm25_store
+from time import perf_counter
+from uuid import uuid4
+
+from app.core.observability import elapsed_ms, event
 from app.core.chroma_client import get_chroma_client, get_existing_collection_store
 from app.core.collection_artifacts import collection_artifact_lock
 from app.core.config import settings
@@ -18,7 +21,6 @@ from app.repositories import collection_repository, document_repository
 from app.services.storage_service import storage_service
 
 
-logger = logging.getLogger(__name__)
 POLL_SECONDS = 2
 BATCH_SIZE = 16
 VECTOR_BATCH_SIZE = 256
@@ -137,13 +139,13 @@ def _cleanup_target(collection_id, document_id):
     with collection_artifact_lock(collection_id, wait=False) as acquired:
         if not acquired:
             _defer_busy_target(collection_id, document_id)
-            return
+            return "deferred", "lock"
         step = "postgres"
         try:
             with SessionLocal() as db:
                 pending = _pending_target(db, collection_id, document_id, _now())
                 if pending is None:
-                    return
+                    return "skipped", step
                 collection, target = pending
                 owner_id = collection.user_id
                 if document_id is not None:
@@ -174,7 +176,7 @@ def _cleanup_target(collection_id, document_id):
             with SessionLocal.begin() as db:
                 pending = _pending_target(db, collection_id, document_id, _now(), for_update=True)
                 if pending is None:
-                    return
+                    return "skipped", step
                 collection, target = pending
                 if collection.user_id != owner_id or (document_id is not None and target.file_path != file_path):
                     raise RuntimeError("Cleanup record changed during the attempt.")
@@ -185,22 +187,27 @@ def _cleanup_target(collection_id, document_id):
                 else:
                     db.execute(delete(Document).where(Document.id == document_id))
         except Exception as exc:
-            logger.exception("Deletion cleanup failed at %s | collection=%s document=%s",
-                             step, collection_id, document_id)
             _record_failure(collection_id, document_id, step, exc)
+            return "retry_scheduled", step
+        return "completed", step
 
 
 def run_cleanup_pass():
     for collection_id, document_id in _due_targets(_now()):
+        operation_id = uuid4().hex
+        started = perf_counter()
         try:
-            _cleanup_target(collection_id, document_id)
+            outcome, step = _cleanup_target(collection_id, document_id)
         except Exception as exc:
-            logger.exception("Could not run or record cleanup | collection=%s document=%s",
-                             collection_id, document_id)
+            step = "worker"
             try:
-                _record_failure(collection_id, document_id, "worker", exc)
+                _record_failure(collection_id, document_id, step, exc)
+                outcome = "retry_scheduled"
             except Exception:
-                logger.exception("PostgreSQL could not record the cleanup retry")
+                outcome = "retry_write_failed"
+        event("deletion_cleanup_completed", operation_id=operation_id,
+              target="document" if document_id is not None else "collection",
+              outcome=outcome, stage=step, elapsed_ms=elapsed_ms(started))
 
 
 async def _run_worker(stop):
@@ -208,7 +215,7 @@ async def _run_worker(stop):
         try:
             await asyncio.to_thread(run_cleanup_pass)
         except Exception:
-            logger.exception("Could not discover pending deletion cleanup")
+            event("deletion_cleanup_discovery_failed")
         try:
             await asyncio.wait_for(stop.wait(), timeout=POLL_SECONDS)
         except TimeoutError:

@@ -1,4 +1,3 @@
-import logging
 from types import SimpleNamespace
 
 import pytest
@@ -31,28 +30,24 @@ def test_current_result_type_uses_canonical_metadata():
     assert benchmark._ranked_chunk_ids([(chunk, 0.1)], []) == ["test_p2_c0"]
 
 
-@pytest.mark.parametrize(("trace", "warning", "results", "fails"), [
-    ("", "", [], False),
-    ("Actual Mode : hybrid", "", [object()], False),
-    ("Actual Mode : vector   [BM25 unavailable: error]", "", [object()], True),
-    ("", "Document eligibility query failed", [], True),
-    ("", "", [object()], True),
+@pytest.mark.parametrize(("actual", "outcome", "results", "fails"), [
+    ("hybrid", "ok", [object()], False),
+    ("hybrid", "empty", [], False),
+    ("vector", "degraded", [object()], True),
+    ("hybrid", "degraded", [], True),
+    (None, "unavailable", [], True),
 ])
-def test_mode_and_error_guard(trace, warning, results, fails):
-    logger = logging.getLogger("test.benchmark.retrieval")
-
-    def retrieve(*args, **kwargs):
-        if warning:
-            logger.warning(warning)
-        print(trace)
+def test_checked_retrieve_rejects_mode_changes_and_dependency_failures(actual, outcome, results, fails):
+    def retrieve(*args, report, **kwargs):
+        report({"actual_mode": actual, "outcome": outcome})
         return results
 
-    service = SimpleNamespace(retrieve=retrieve, logger=logger)
+    service = SimpleNamespace(retrieve=retrieve)
     if fails:
         with pytest.raises(RuntimeError):
             benchmark._checked_retrieve(service, None, "query", None, "hybrid", 5)
     else:
-        assert benchmark._checked_retrieve(service, None, "query", None, "hybrid", 5)[0] == results
+        assert benchmark._checked_retrieve(service, None, "query", None, "hybrid", 5) == (results, actual)
 
 
 def test_cli_rejects_depth_under_five(monkeypatch, capsys):

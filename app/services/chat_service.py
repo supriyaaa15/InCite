@@ -1,13 +1,16 @@
+from contextlib import suppress
 import enum
 import re
 import time
 import uuid
 
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.llm import get_llm, is_quota_error, is_transient_error, parse_structured_content
+from app.core.llm import GenerationUnavailable, generate, get_llm
+from app.core.observability import event
 from app.models.chat import ChatSession, MessageRole
 from app.models.document import DocumentStatus
 from app.repositories import chat_repository, document_repository, query_log_repository
@@ -15,9 +18,7 @@ from app.services import collection_service, comparison_service, retrieval_servi
 from app.services.conversational_intent import conversational_reply
 from app.services.follow_up_questions import questions_already_in_answer, separate_follow_up_section, unique_questions
 
-import logging
 
-logger = logging.getLogger(__name__)
 
 
 class ChatSessionNotFoundError(Exception):
@@ -103,73 +104,25 @@ def delete_session(db: Session, user_id: uuid.UUID, session_id: uuid.UUID) -> No
     chat_repository.delete_session(db, session)
 
 
-def _try_model(model_name: str, prompt: str) -> tuple[str, str, list[str], bool, list[str]]:
-    """
-    One attempt against one model. Tries structured output first; if that
-    fails to parse (not necessarily an API error — could just be the
-    model not returning valid JSON), falls back to a plain call for this
-    same model before giving up on it. Whatever exception surfaces here
-    is what _invoke_with_fallback classifies as quota/transient/other.
-
-    Plain prose has no support status and returns no suggestions.
-    """
-    llm = get_llm(model_name)
+def _invoke_with_fallback(prompt: str) -> tuple[str | None, str, list[str], bool, list[str], str]:
     try:
-        result = llm.generate_structured(prompt, AnswerWithReasoning)
-    except Exception as structured_error:
-        if is_quota_error(structured_error) or is_transient_error(structured_error):
-            raise  # a real API problem — let the fallback chain handle it, don't mask it with a retry
-        result = None
+        result, model = generate(
+            prompt, AnswerWithReasoning, provider=get_llm, allow_plain=True,
+            usable=lambda value: bool(value and (isinstance(value, str) or value.answer.strip())),
+        )
+    except GenerationUnavailable:
+        return None, "", [], False, [], ""
 
-    if result is None or not result.answer.strip():
-        content = llm.generate_text(prompt).strip()
-        result = parse_structured_content(content, AnswerWithReasoning)
-        if result is None and content:
-            content, _ = separate_follow_up_section(content)
-            return content, "", [], False, []
+    if isinstance(result, str):
+        answer, _ = separate_follow_up_section(result)
+        return answer, "", [], False, [], model
 
-    if result is None or not result.answer.strip():
-        raise ValueError("Model returned an empty response.")
     answer, embedded = separate_follow_up_section(result.answer.strip())
     follow_up_questions = (
         unique_questions([*result.follow_up_questions, *embedded], exclude=questions_already_in_answer(answer))
         if result.has_supported_answer else []
     )
-    return answer, result.reasoning.strip(), follow_up_questions, result.has_supported_answer, result.used_source_ids
-
-
-def _invoke_with_fallback(prompt: str) -> tuple[str | None, str, list[str], bool, list[str], str]:
-    """
-    Tries LLM_MODEL first, then each of LLM_FALLBACK_MODELS in order.
-    One retry per model for transient errors (503, timeout) with a short
-    backoff; quota errors (429/RESOURCE_EXHAUSTED) skip straight to the
-    next model, since retrying the same exhausted model can't help.
-
-    Returns (answer, reasoning, follow_up_questions, supported, used_source_ids, model_used).
-    answer is None only if every model in the chain failed — the caller
-    is responsible for turning that into a user-facing message, this
-    function never raises for an exhausted chain.
-    follow_up_questions is [] on any failure or plain-text fallback.
-    """
-    models_to_try = [settings.LLM_MODEL] + [
-        m.strip() for m in settings.LLM_FALLBACK_MODELS.split(",") if m.strip()
-    ]
-
-    for model_name in models_to_try:
-        logger.warning(f"Trying model: {model_name}")
-        for attempt in range(2):
-            try:
-                return (*_try_model(model_name, prompt), model_name)
-            except Exception as e:
-                logger.warning("%s failed: %s", model_name, type(e).__name__)
-                if is_quota_error(e):
-                    break  # this model is exhausted — no point retrying, try the next one
-                if is_transient_error(e) and attempt == 0:
-                    time.sleep(1.5)
-                    continue
-                break  # unrecognized error, or out of retries — try the next model anyway
-
-    return None, "", [], False, [], ""
+    return answer, result.reasoning.strip(), follow_up_questions, result.has_supported_answer, result.used_source_ids, model
 
 
 def _fallback_reasoning(citations: list[dict]) -> str:
@@ -416,6 +369,21 @@ def classify_intent(message: str, history: list[str]) -> IntentType:  # noqa: AR
 
 
 
+class ChatStorageUnavailable(Exception):
+    """Chat could not read its state before persisting a turn."""
+
+
+def _read_chat_state(read, *args, **kwargs):
+    try:
+        return read(*args, **kwargs)
+    except (OperationalError, PoolTimeoutError):
+        event("chat_storage_unavailable", dependency="postgres")
+        raise ChatStorageUnavailable() from None
+
+
+_GENERATION_FAILED = "The AI service is temporarily unavailable. Please try again later."
+
+
 def send_message(
     db: Session,
     user_id: uuid.UUID,
@@ -437,15 +405,14 @@ def send_message(
     recommended_documents and comparison_sections are [] unless the
     corresponding intent was detected.
     """
-    collection_service.get_owned_collection(db, user_id, collection_id)
+    _read_chat_state(collection_service.get_owned_collection, db, user_id, collection_id)
 
     if session_id is not None:
-        session = get_owned_session(db, user_id, session_id)
+        session = _read_chat_state(get_owned_session, db, user_id, session_id)
         if session.collection_id != collection_id:
             raise SessionCollectionMismatchError()
     else:
-        title = message_text[:60]
-        session = chat_repository.create_session(db, user_id, collection_id, title=title)
+        session = None
 
     reply = conversational_reply(message_text)
     # Read before saving the current request. Stored assistant answers never
@@ -453,12 +420,13 @@ def send_message(
     previous = []
     recent_user_messages = []
     if reply is None and session_id is not None:
-        previous = chat_repository.list_recent_user_messages(db, session.id, limit=30)
+        previous = _read_chat_state(chat_repository.list_recent_user_messages, db, session.id, limit=30)
         recent_user_messages = [text for text in previous if conversational_reply(text) is None][-3:]
 
-    chat_repository.create_message(db, session.id, role=MessageRole.user, content=message_text)
-
     if reply is not None:
+        if session is None:
+            session = chat_repository.create_session(db, user_id, collection_id, title=message_text[:60])
+        chat_repository.create_message(db, session.id, role=MessageRole.user, content=message_text)
         chat_repository.create_message(db, session.id, role=MessageRole.assistant, content=reply, citations=[])
         return session, reply, "", [], None, [], [], [], True, False
 
@@ -484,7 +452,7 @@ def send_message(
     guard_msg = None
     ready_doc_names: list[str] = []
     if citations and intent in (IntentType.RECOMMEND, IntentType.COMPARE):
-        all_docs = document_repository.list_by_collection(db, collection_id)
+        all_docs = _read_chat_state(document_repository.list_by_collection, db, collection_id)
         ready_doc_names = [d.filename for d in all_docs if d.status == DocumentStatus.ready]
         if len(ready_doc_names) < 2:
             guard_msg = (
@@ -506,27 +474,31 @@ def send_message(
 
     if guard_msg is not None:
         answer = guard_msg
-    elif citations and intent == IntentType.RECOMMEND:
-        summary, recommended_documents, follow_up_questions = comparison_service.recommend(
-            question=message_text,
-            citations=citations,
-            recent_user_messages=recent_user_messages,
-            available_document_names=ready_doc_names,
-        )
-        answer = summary or "Here are my document recommendations based on your request."
-        supported = bool(recommended_documents)
-        model_used = settings.LLM_MODEL  # best-effort log; comparison_service handles fallback
-
-    elif citations and intent == IntentType.COMPARE:
-        comp_message, comparison_sections, follow_up_questions = comparison_service.compare(
-            question=message_text,
-            citations=citations,
-            recent_user_messages=recent_user_messages,
-            all_document_names=ready_doc_names,
-        )
-        answer = comp_message or "Here is the document comparison."
-        supported = bool(comparison_sections)
-        model_used = settings.LLM_MODEL
+    elif citations and intent in (IntentType.RECOMMEND, IntentType.COMPARE):
+        try:
+            if intent == IntentType.RECOMMEND:
+                summary, recommended_documents, follow_up_questions, model_used = comparison_service.recommend(
+                    question=message_text,
+                    citations=citations,
+                    recent_user_messages=recent_user_messages,
+                    available_document_names=ready_doc_names,
+                )
+                if recommended_documents:
+                    answer = summary or "Here are my document recommendations based on your request."
+                    supported = True
+                else:
+                    answer = "I couldn't find a suitable document to recommend from the available evidence."
+            else:
+                answer, comparison_sections, follow_up_questions, model_used = comparison_service.compare(
+                    question=message_text,
+                    citations=citations,
+                    recent_user_messages=recent_user_messages,
+                    all_document_names=ready_doc_names,
+                )
+                supported = bool(comparison_sections)
+        except GenerationUnavailable:
+            answer = _GENERATION_FAILED
+            confidence = "error"
 
     else:  # Questions and the shared no-evidence response
         filtered_citations = retrieval_service.filter_citations(citations, settings.MIN_CITATION_SCORE)
@@ -538,7 +510,7 @@ def send_message(
                 message_text, prompt_sources, recent_user_messages
             )
             if answer is None:
-                answer = "The AI service is temporarily unavailable. Please try again later."
+                answer = _GENERATION_FAILED
                 confidence = "error"
             associated_citations, attribution = _validate_source_ids(prompt_sources, used_source_ids, supported)
             if supported:
@@ -568,6 +540,11 @@ def send_message(
     rec_docs_data = [d.model_dump() for d in recommended_documents] if recommended_documents else None
     comp_secs_data = [s.model_dump() for s in comparison_sections] if comparison_sections else None
 
+    # Retrieval and generation have finished. Dependency errors above leave
+    # no new session or partial user turn to duplicate on a retry.
+    if session is None:
+        session = chat_repository.create_session(db, user_id, collection_id, title=message_text[:60])
+    chat_repository.create_message(db, session.id, role=MessageRole.user, content=message_text)
     assistant_message = chat_repository.create_message(
         db,
         session.id,
@@ -583,17 +560,25 @@ def send_message(
     # everything that came back, not just what survived filtering.
     retrieved_chunk_ids = [_chunk_id(c) for c in citations]
 
-    query_log_repository.create(
-        db,
-        message_id=assistant_message.id,
-        retrieved_chunk_ids=retrieved_chunk_ids,
-        similarity_scores=[c["score"] for c in citations],
-        top_k=retrieval_top_k,
-        response_time_ms=retrieval_time_ms + llm_time_ms,
-        llm_model=model_used or settings.LLM_MODEL,  # log which model actually answered
-    )
+    try:
+        # The chat messages are already committed. Reuse the request's
+        # connection for diagnostics so concurrent turns need no second checkout.
+        query_log_repository.create(
+            db,
+            message_id=assistant_message.id,
+            retrieved_chunk_ids=retrieved_chunk_ids,
+            similarity_scores=[c["score"] for c in citations],
+            top_k=retrieval_top_k,
+            response_time_ms=retrieval_time_ms + llm_time_ms,
+            llm_model=model_used or "",
+        )
+    except Exception:
+        with suppress(Exception):
+            db.rollback()
+        event("query_diagnostics_failed")
     if attribution is not None:
-        logger.debug("Q&A source attribution for message %s: %s", assistant_message.id, attribution)
+        event("source_attribution", selected=len(attribution["accepted"]),
+              missing=attribution["missing"])
 
     return (
         session,

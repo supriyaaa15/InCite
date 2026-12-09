@@ -1,9 +1,9 @@
-import logging
 import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.core.observability import event
 from app.core.collection_artifacts import collection_artifact_lock
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -18,7 +18,6 @@ from app.utils.upload_errors import UploadValidationError
 
 router = APIRouter(tags=["documents"])
 
-logger = logging.getLogger(__name__)
 
 
 @router.post(
@@ -47,14 +46,7 @@ def upload_document(
     try:
         validate_upload(file)
     except UploadValidationError as exc:
-        logger.warning(
-            "Upload rejected before save | user=%s collection=%s filename=%r "
-            "error_code=%s",
-            current_user.id,
-            collection_id,
-            file.filename,
-            exc.error_code,
-        )
+        event("upload_rejected", error_code=exc.error_code.value)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=exc.user_message,
@@ -82,14 +74,7 @@ def _save_and_register_upload(db, user_id, collection_id, file):
     except UploadValidationError as exc:
         # Delete the file we just saved — we don't want orphaned bytes on disk.
         storage_service.delete_file(file_path)
-        logger.warning(
-            "Upload rejected after save | user=%s collection=%s filename=%r "
-            "error_code=%s",
-            user_id,
-            collection_id,
-            file.filename,
-            exc.error_code,
-        )
+        event("upload_rejected", error_code=exc.error_code.value)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=exc.user_message,
@@ -104,7 +89,7 @@ def _save_and_register_upload(db, user_id, collection_id, file):
         try:
             storage_service.delete_file(file_path)
         except OSError:
-            logger.exception("Could not remove unregistered upload | collection=%s", collection_id)
+            event("upload_unregistered_cleanup_failed")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found")
 
     return document_repository.create(

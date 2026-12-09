@@ -11,6 +11,7 @@ export default function WorkspaceMessage({ message, replyNumber, selected, onSho
       {assistant ? (
         <>
           {failed && <p className="research-answer-notice" role="status">Answer unavailable</p>}
+          {failed && message.requestId && <p className="research-answer-notice">Request reference: {message.requestId}</p>}
           {insufficient && <p className="research-answer-notice">Insufficient document evidence</p>}
           <div className="markdown-body"><WorkspaceMarkdown omitAnswerLabel>{message.content}</WorkspaceMarkdown></div>
           {message.source_attribution_unavailable && <p className="research-attribution-notice">Source attribution unavailable</p>}

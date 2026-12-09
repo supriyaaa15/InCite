@@ -24,8 +24,16 @@ async function request(path, { method = "GET", body, formData, token, signal } =
     throw new Error("Session expired. Please log in again.");
   }
 
+  const header = res.headers.get("X-Request-ID");
+  const requestId = /^[a-f0-9]{32}$/.test(header ?? "") ? header : null;
   if (!res.ok) {
     let detail = "Something went wrong. Please try again.";
+    if (res.status >= 500) {
+      detail = res.status === 503
+        ? "InCite is temporarily unavailable. Please try again later."
+        : "InCite encountered an unexpected error.";
+      throw Object.assign(new Error(detail), { status: res.status, requestId });
+    }
     try {
       const data = await res.json();
       if (typeof data.detail === "string") detail = data.detail;
@@ -35,11 +43,12 @@ async function request(path, { method = "GET", body, formData, token, signal } =
     } catch {
       // response wasn't JSON — keep the generic message
     }
-    throw Object.assign(new Error(detail), { status: res.status });
+    throw Object.assign(new Error(detail), { status: res.status, requestId });
   }
 
   if (res.status === 204) return null;
-  return res.json();
+  const data = await res.json();
+  return data?.confidence === "error" && requestId ? { ...data, requestId } : data;
 }
 
 export const api = {

@@ -1,12 +1,15 @@
 """Exercise the production Groq boundary and fallback policies over mock HTTP."""
 
+import asyncio
 from hashlib import sha256
+from inspect import isawaitable
 import json
+from threading import Event
+from time import perf_counter
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
-from groq import APIConnectionError, APITimeoutError, Groq, InternalServerError
 import httpx
 from pydantic import ValidationError
 import pytest
@@ -18,6 +21,7 @@ from app.services import chat_service, comparison_service
 
 PRIMARY = "synthetic-primary"
 BACKUP = "synthetic-backup"
+RESPONDING = "returned-provider-alias"
 PROMPT = "Synthetic request\n\nUser: brief context\n\nCitation: sentinel alpha"
 BASE_URL = "https://example.invalid"
 QA = chat_service.AnswerWithReasoning
@@ -37,7 +41,7 @@ RESPONSES = {
 
 def completion(message, *, empty_choices=False):
     return httpx.Response(200, json={
-        "id": "synthetic", "model": "returned-provider-alias", "object": "chat.completion", "created": 1,
+        "id": "synthetic", "model": RESPONDING, "object": "chat.completion", "created": 1,
         "choices": [] if empty_choices else [{"index": 0, "finish_reason": "stop", "message": message}],
     })
 
@@ -67,47 +71,36 @@ def error(status, **details):
 
 @pytest.fixture
 def provider_http(monkeypatch):
-    calls, retry_delays, fallback_delays = [], [], []
+    calls = []
     respond = Mock(side_effect=success)
 
     def unexpected_transport(*args, **kwargs):
         pytest.fail("The provider test attempted real HTTP.")
 
-    def handle(request):
+    async def handle(_transport, request):
         assert str(request.url) == BASE_URL + "/openai/v1/chat/completions"
-        body = json.loads(request.content)
+        body = json.loads(await request.aread())
         calls.append(SimpleNamespace(
             body=body,
             retry=int(request.headers["x-stainless-retry-count"]),
             timeout=request.extensions["timeout"],
         ))
-        return respond(request, body)
+        result = respond(request, body)
+        return await result if isawaitable(result) else result
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", unexpected_transport)
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", unexpected_transport)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
     monkeypatch.setenv("GROQ_API_BASE", BASE_URL)
     monkeypatch.setattr(settings, "LLM_MODEL", PRIMARY)
     monkeypatch.setattr(settings, "LLM_FALLBACK_MODELS", BACKUP)
-    monkeypatch.setattr("groq._base_client.time.sleep", retry_delays.append)
-    monkeypatch.setattr(chat_service, "time", SimpleNamespace(time=lambda: 0, sleep=fallback_delays.append))
-    llm.get_llm.cache_clear()
-    with httpx.Client(transport=httpx.MockTransport(handle), trust_env=False) as client:
-        monkeypatch.setattr(llm, "Groq", lambda **kwargs: Groq(**kwargs, http_client=client))
-        try:
-            yield SimpleNamespace(calls=calls, respond=respond, retry_delays=retry_delays, fallback_delays=fallback_delays)
-        finally:
-            llm.get_llm.cache_clear()
+    yield SimpleNamespace(calls=calls, respond=respond)
 
 
 def attempts(provider_http):
     return [(call.body["model"], "tools" in call.body, call.retry) for call in provider_http.calls]
 
 
-def sdk_attempts(model, *, structured=True):
-    return [(model, structured, retry) for retry in range(3)]
-
-
-def test_plain_request_and_legacy_timeout(provider_http):
+def test_plain_request_and_configured_timeout(provider_http):
     assert llm.get_llm(PRIMARY) is llm.get_llm(PRIMARY)
     assert llm.get_llm(PRIMARY) is not llm.get_llm(BACKUP)
     assert llm.get_llm().generate_text(PROMPT) == " Plain answer. "
@@ -116,7 +109,8 @@ def test_plain_request_and_legacy_timeout(provider_http):
         "model": PRIMARY, "messages": [{"role": "user", "content": PROMPT}],
         "temperature": 0.1, "n": 1, "stop": None, "stream": False,
     }
-    assert call.timeout == {"connect": None, "read": None, "write": None, "pool": None}
+    assert call.timeout["connect"] == 5
+    assert all(29 < call.timeout[phase] <= 30 for phase in ("read", "write", "pool"))
 
 
 @pytest.mark.parametrize(("schema", "expected_digest"), [
@@ -141,7 +135,7 @@ def test_invalid_tool_json_is_a_parse_error(provider_http, arguments):
     provider_http.respond.return_value = tool_reply(tool_arguments(QA.__name__, arguments))
     with pytest.raises(llm.StructuredResponseError) as exc:
         llm.get_llm(PRIMARY).generate_structured(PROMPT, QA)
-    assert not llm.is_quota_error(exc.value)
+    assert llm.classify_provider_error(exc.value) == "invalid_output"
     assert attempts(provider_http) == [(PRIMARY, True, 0)]
 
 
@@ -191,7 +185,7 @@ def test_no_tool_and_null_text_keep_their_response_contract(provider_http):
 def test_empty_choices_still_raise(provider_http):
     provider_http.respond.side_effect = None
     provider_http.respond.return_value = completion(None, empty_choices=True)
-    with pytest.raises(IndexError):
+    with pytest.raises(llm.StructuredResponseError):
         llm.get_llm(PRIMARY).generate_text(PROMPT)
 
 
@@ -203,51 +197,78 @@ def provider_failure(request, failure):
     return error(failure, message="Synthetic provider failure")
 
 
-@pytest.mark.parametrize(("failure", "app_delay", "plain_fallback"), [
-    (429, False, False), (503, True, False), ("timeout", True, False), ("connection", False, True),
-])
-def test_qa_retry_and_fallback_attempt_order(provider_http, failure, app_delay, plain_fallback):
+@pytest.mark.parametrize("failure", [429, 503, "timeout", "connection"])
+@pytest.mark.parametrize("schema", [QA, COMPARISON, RECOMMENDATION])
+def test_provider_failures_advance_once_without_plain_retry(provider_http, failure, schema):
     def reply(request, body):
         if body["model"] == PRIMARY:
             return provider_failure(request, failure)
         return success(request, body)
 
     provider_http.respond.side_effect = reply
-    assert chat_service._invoke_with_fallback(PROMPT) == ("Answer.", "Evidence.", ["Next?"], True, ["S1"], BACKUP)
-    expected = sdk_attempts(PRIMARY)
-    if app_delay:
-        expected += sdk_attempts(PRIMARY)
-    if plain_fallback:
-        expected += sdk_attempts(PRIMARY, structured=False)
-    assert attempts(provider_http) == expected + [(BACKUP, True, 0)]
-    assert len(provider_http.retry_delays) == 2 * (len(expected) // 3)
-    assert provider_http.fallback_delays == ([1.5] if app_delay else [])
+    result, model = llm.generate(PROMPT, schema, provider=llm.get_llm, allow_plain=schema is QA)
+    assert model == RESPONDING and result is not None
+    assert attempts(provider_http) == [(PRIMARY, True, 0), (BACKUP, True, 0)]
 
 
-@pytest.mark.parametrize(("failure", "exception"), [
-    (503, InternalServerError), ("timeout", APITimeoutError), ("connection", APIConnectionError),
-])
-def test_comparison_does_not_advance_on_transient_failure(provider_http, failure, exception):
-    provider_http.respond.side_effect = lambda request, _body: provider_failure(request, failure)
-    with pytest.raises(exception):
-        comparison_service._llm_structured_call(PROMPT, COMPARISON)
-    assert attempts(provider_http) == sdk_attempts(PRIMARY)
-    assert len(provider_http.retry_delays) == 2
+@pytest.mark.parametrize("status", [401, 403, 404])
+@pytest.mark.parametrize("schema", [QA, COMPARISON, RECOMMENDATION])
+def test_permanent_errors_stop_after_one_outbound_attempt(provider_http, status, schema):
+    provider_http.respond.side_effect = lambda *_: error(status, message="Synthetic permanent failure")
+    with pytest.raises(llm.GenerationUnavailable):
+        llm.generate(PROMPT, schema, provider=llm.get_llm, allow_plain=schema is QA)
+    assert attempts(provider_http) == [(PRIMARY, True, 0)]
 
 
-@pytest.mark.parametrize(("status", "details", "primary_count"), [
-    (429, {"message": "rate limit"}, 3),
-    (400, {"code": "resource_exhausted", "message": "capacity"}, 1),
-])
-def test_comparison_advances_on_provider_quota(provider_http, status, details, primary_count):
+def test_request_budget_includes_plain_fallback_and_backup(provider_http, monkeypatch):
+    monkeypatch.setattr(settings, "LLM_FALLBACK_MODELS", f"{BACKUP},unused-model")
+    provider_http.respond.side_effect = lambda *_: text_reply(None)
+    assert chat_service._invoke_with_fallback(PROMPT)[0] is None
+    assert attempts(provider_http) == [
+        (PRIMARY, True, 0), (PRIMARY, False, 0), (BACKUP, True, 0), (BACKUP, False, 0),
+    ]
+
+
+@pytest.mark.parametrize("schema", [QA, COMPARISON, RECOMMENDATION])
+def test_total_deadline_does_not_wait_for_blocked_resolver(provider_http, monkeypatch, schema):
+    monkeypatch.setattr(settings, "LLM_TOTAL_TIMEOUT_SECONDS", 0.7)
+    monkeypatch.setattr(settings, "LLM_ATTEMPT_TIMEOUT_SECONDS", 10)
+    release = Event()
+
+    async def delayed(*_):
+        # getaddrinfo also uses a blocking executor operation that cancellation
+        # cannot stop once it has started.
+        await asyncio.to_thread(release.wait, 5)
+        return text_reply("Reply after deadline")
+
+    provider_http.respond.side_effect = delayed
+    started = perf_counter()
+    try:
+        with pytest.raises(llm.GenerationUnavailable):
+            llm.generate(PROMPT, schema, provider=llm.get_llm, allow_plain=schema is QA)
+        assert perf_counter() - started < 2.5
+        assert attempts(provider_http) == [(PRIMARY, True, 0)]
+        [call] = provider_http.calls
+        assert all(0 < timeout <= 0.7 for timeout in call.timeout.values())
+    finally:
+        release.set()
+
+
+def test_malformed_message_fields_follow_output_fallback(provider_http):
     def reply(request, body):
-        if body["model"] == PRIMARY:
-            return error(status, **details)
+        if "tools" in body:
+            return text_reply({"malformed": True})
         return success(request, body)
 
     provider_http.respond.side_effect = reply
-    assert comparison_service._llm_structured_call(PROMPT, COMPARISON).sources == ["alpha.pdf", "beta.pdf"]
-    assert attempts(provider_http) == sdk_attempts(PRIMARY)[:primary_count] + [(BACKUP, True, 0)]
+    assert chat_service._invoke_with_fallback(PROMPT) == ("Plain answer.", "", [], False, [], RESPONDING)
+    assert attempts(provider_http) == [(PRIMARY, True, 0), (PRIMARY, False, 0)]
+
+
+def test_redirect_never_transmits_second_request(provider_http):
+    provider_http.respond.side_effect = lambda *_: httpx.Response(307, headers={"Location": BASE_URL + "/elsewhere"})
+    assert chat_service._invoke_with_fallback(PROMPT)[0] is None
+    assert attempts(provider_http) == [(PRIMARY, True, 0), (BACKUP, True, 0)]
 
 
 @pytest.mark.parametrize("response_kind", ["no tool", "invalid JSON with quota", "blank structured answer"])
@@ -261,7 +282,7 @@ def test_qa_tries_same_model_as_plain_text(provider_http, response_kind):
         return tool_reply(tool_arguments(QA.__name__, arguments))
 
     provider_http.respond.side_effect = reply
-    assert chat_service._invoke_with_fallback(PROMPT) == ("Plain answer.", "", [], False, [], PRIMARY)
+    assert chat_service._invoke_with_fallback(PROMPT) == ("Plain answer.", "", [], False, [], RESPONDING)
     assert attempts(provider_http) == [(PRIMARY, True, 0), (PRIMARY, False, 0)]
 
 
@@ -272,7 +293,7 @@ def test_qa_moves_to_backup_after_blank_plain_response(provider_http):
         return success(request, body)
 
     provider_http.respond.side_effect = reply
-    assert chat_service._invoke_with_fallback(PROMPT)[-1] == BACKUP
+    assert chat_service._invoke_with_fallback(PROMPT)[-1] == RESPONDING
     assert attempts(provider_http) == [(PRIMARY, True, 0), (PRIMARY, False, 0), (BACKUP, True, 0)]
 
 
@@ -287,7 +308,7 @@ def test_qa_decodes_content_envelopes_without_exposing_json(provider_http, fence
         return text_reply("No tool was returned." if plain_fallback and "tools" in body else content)
 
     provider_http.respond.side_effect = reply
-    assert chat_service._invoke_with_fallback(PROMPT) == ("Could you clarify which document?", "", [], False, [], PRIMARY)
+    assert chat_service._invoke_with_fallback(PROMPT) == ("Could you clarify which document?", "", [], False, [], RESPONDING)
     assert attempts(provider_http) == ([(PRIMARY, True, 0), (PRIMARY, False, 0)] if plain_fallback else [(PRIMARY, True, 0)])
 
 
@@ -308,7 +329,7 @@ def test_tool_answer_markdown_with_json_example_is_preserved(provider_http):
     provider_http.respond.side_effect = lambda *_: tool_reply(tool_arguments(QA.__name__, json.dumps({
         "answer": answer, "has_supported_answer": True,
     })))
-    assert chat_service._invoke_with_fallback(PROMPT) == (answer, "", [], True, [], PRIMARY)
+    assert chat_service._invoke_with_fallback(PROMPT) == (answer, "", [], True, [], RESPONDING)
 
 
 def test_comparison_advances_after_missing_tool(provider_http):
@@ -316,26 +337,23 @@ def test_comparison_advances_after_missing_tool(provider_http):
         return text_reply(None) if body["model"] == PRIMARY else success(request, body)
 
     provider_http.respond.side_effect = reply
-    assert comparison_service._llm_structured_call(PROMPT, COMPARISON).sources == ["alpha.pdf", "beta.pdf"]
+    assert comparison_service._llm_structured_call(PROMPT, COMPARISON)[0].sources == ["alpha.pdf", "beta.pdf"]
     assert attempts(provider_http) == [(PRIMARY, True, 0), (BACKUP, True, 0)]
 
 
-@pytest.mark.parametrize(("arguments", "exception"), [
-    ('{"quota": invalid}', llm.StructuredResponseError), ("{}", ValidationError),
-])
-def test_comparison_parse_errors_never_masquerade_as_quota(provider_http, arguments, exception):
-    provider_http.respond.side_effect = None
-    provider_http.respond.return_value = tool_reply(tool_arguments(COMPARISON.__name__, arguments))
-    with pytest.raises(exception):
+@pytest.mark.parametrize("arguments", ['{"quota": invalid}', "{}"])
+def test_comparison_parse_exhaustion_is_classified(provider_http, arguments):
+    provider_http.respond.side_effect = lambda *_: tool_reply(tool_arguments(COMPARISON.__name__, arguments))
+    with pytest.raises(llm.GenerationUnavailable):
         comparison_service._llm_structured_call(PROMPT, COMPARISON)
-    assert attempts(provider_http) == [(PRIMARY, True, 0)]
+    assert attempts(provider_http) == [(PRIMARY, True, 0), (BACKUP, True, 0)]
 
 
 @pytest.mark.parametrize(("question", "schema", "logged_model"), [
-    ("What do the notes explain?", QA, BACKUP),
-    ("Compare alpha.pdf and beta.pdf.", COMPARISON, PRIMARY),
-    ("Which PDF should I read?", RECOMMENDATION, PRIMARY),
-    ("What do the notes explain?", None, PRIMARY),
+    ("What do the notes explain?", QA, RESPONDING),
+    ("Compare alpha.pdf and beta.pdf.", COMPARISON, RESPONDING),
+    ("Which PDF should I read?", RECOMMENDATION, RESPONDING),
+    ("What do the notes explain?", None, ""),
 ])
 def test_chat_prompt_boundaries_and_model_attribution(provider_http, monkeypatch, question, schema, logged_model):
     user_id, collection_id, session_id = uuid4(), uuid4(), uuid4()
@@ -365,14 +383,16 @@ def test_chat_prompt_boundaries_and_model_attribution(provider_http, monkeypatch
         return error(429, message="quota") if body["model"] == PRIMARY else success(request, body)
 
     provider_http.respond.side_effect = reply
-    chat_service.send_message(object(), user_id, collection_id, question, session_id)
+    db = object()
+    chat_service.send_message(db, user_id, collection_id, question, session_id)
 
+    assert query_log.call_args.args == (db,)
     assert query_log.call_args.kwargs["llm_model"] == logged_model
     transcript.assert_not_called()
     if not schema:
         assert not provider_http.calls
         return
-    assert attempts(provider_http) == sdk_attempts(PRIMARY) + [(BACKUP, True, 0)]
+    assert attempts(provider_http) == [(PRIMARY, True, 0), (BACKUP, True, 0)]
     for call in provider_http.calls:
         assert call.body["tool_choice"]["function"]["name"] == schema.__name__
         [message] = call.body["messages"]

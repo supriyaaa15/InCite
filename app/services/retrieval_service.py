@@ -1,24 +1,31 @@
 """Collection-scoped vector, hybrid, and reranked retrieval with SQL eligibility."""
 
+from contextlib import suppress
 from functools import lru_cache
-import logging
+import sqlite3
 import re
 import time
 import uuid
 from typing import Optional
 
-from chromadb.errors import InvalidCollectionException
+from chromadb.errors import ChromaError, InvalidCollectionException
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.chroma_client import get_existing_collection_store
 from app.core.config import settings
 from app.core.embeddings import embed_query
+from app.core.observability import elapsed_ms, event
 from app.core.retrieved_chunk import RetrievedChunk
+from app.models.document import DocumentStatus
 from app.repositories import document_repository
 
 
-logger = logging.getLogger(__name__)
+class RetrievalUnavailable(Exception):
+    """The requested evidence could not be read safely."""
+
+
+_CHROMA_FAILURES = (ChromaError, OSError, RuntimeError, sqlite3.Error)
 
 
 @lru_cache(maxsize=1)
@@ -62,10 +69,25 @@ def _use_ready_document(doc: RetrievedChunk, ready_names: dict[uuid.UUID, str]) 
     return True
 
 
+def _empty_or_missing_index(db: Session | None, collection_id: uuid.UUID):
+    if db is not None:
+        try:
+            documents = document_repository.list_by_collection(db, collection_id)
+        except SQLAlchemyError:
+            with suppress(SQLAlchemyError):
+                db.rollback()
+            raise RetrievalUnavailable("postgres_eligibility") from None
+        if any(document.status == DocumentStatus.ready for document in documents):
+            raise RetrievalUnavailable("chroma")
+    return [], {}
+
+
 def _vector_retrieve(
     collection_id: uuid.UUID,
     query_text: str,
     top_k: int,
+    *,
+    db: Session | None = None,
 ) -> tuple[list[tuple[RetrievedChunk, float]], dict[str, tuple[RetrievedChunk, float]]]:
     """
     Run Chroma vector similarity search.
@@ -84,15 +106,22 @@ def _vector_retrieve(
     """
     try:
         collection = get_existing_collection_store(str(collection_id))
-        if collection is None:
-            return [], {}
-        embedding = embed_query(query_text)
+    except InvalidCollectionException:
+        return _empty_or_missing_index(db, collection_id)
+    except _CHROMA_FAILURES:
+        raise RetrievalUnavailable("chroma") from None
+    if collection is None:
+        return _empty_or_missing_index(db, collection_id)
+    embedding = embed_query(query_text)
+    try:
         response = collection.query(
             query_embeddings=[embedding], n_results=top_k,
             include=["documents", "metadatas", "distances"],
         )
     except InvalidCollectionException:
-        return [], {}
+        return _empty_or_missing_index(db, collection_id)
+    except _CHROMA_FAILURES:
+        raise RetrievalUnavailable("chroma") from None
 
     # Chroma groups rows by query. Validate the text in the first result batch.
     results = [
@@ -216,6 +245,8 @@ def retrieve(
     query_text: str,
     db: Session | None,
     top_k: int | None = None,
+    *,
+    report=None,
 ) -> list[tuple[RetrievedChunk, float]]:
     """Return ranked chunks of ready documents in an authorized collection.
 
@@ -223,30 +254,48 @@ def retrieve(
     Scores retain their mode-specific meaning: vector distance, RRF score,
     or reranker output.
     """
-    if db is None:
-        return []
     k = top_k or settings.TOP_K
     mode = settings.RETRIEVAL_MODE.lower()
     t_start = time.perf_counter()
+    actual_mode = mode
+    fallback_reason = None
+    timings = {}
+
+    def finish(results, *, failure=None):
+        diagnostics = {
+            "requested_mode": mode, "actual_mode": None if failure else actual_mode,
+            "outcome": "unavailable" if failure else "degraded" if fallback_reason else "ok" if results else "empty",
+            "fallback": fallback_reason, "dependency": failure, "passages": len(results),
+            "elapsed_ms": elapsed_ms(t_start), **timings,
+        }
+        event("retrieval_completed", **diagnostics)
+        if report is not None:
+            report(diagnostics)
+        return results
+
+    if db is None:
+        return finish([])
 
     # Bounded overfetch lets ready chunks below stale hits fill the result.
     candidate_k = k * 4
-    t_vec = time.perf_counter()
-    vector_results, vector_lookup = _vector_retrieve(collection_id, query_text, candidate_k)
-    vec_ms = int((time.perf_counter() - t_vec) * 1000)
+    started = time.perf_counter()
+    try:
+        vector_results, vector_lookup = _vector_retrieve(collection_id, query_text, candidate_k, db=db)
+    except RetrievalUnavailable as error:
+        timings["vector_ms"] = elapsed_ms(started)
+        finish([], failure=error.args[0])
+        raise
+    timings.update(vector_ms=elapsed_ms(started), vector_candidates=len(vector_results))
 
-    actual_mode = mode
-    fallback_reason: str | None = None
     bm25_results: list[tuple[str, float]] = []
-    t_bm25 = time.perf_counter()
     if mode in ("hybrid", "hybrid_rerank"):
+        started = time.perf_counter()
         try:
-            # Names come from the eligibility query, including for legacy chunks.
             bm25_results = _bm25_retrieve(collection_id, query_text, candidate_k, None)
-        except Exception as exc:
+        except Exception:
             actual_mode = "vector"
-            fallback_reason = str(exc)
-    bm25_ms = int((time.perf_counter() - t_bm25) * 1000)
+            fallback_reason = "bm25_unavailable"
+        timings.update(bm25_ms=elapsed_ms(started), bm25_candidates=len(bm25_results))
 
     candidate_chunk_ids = set(vector_lookup) | {chunk_id for chunk_id, _ in bm25_results}
     candidate_ids = {
@@ -255,176 +304,128 @@ def retrieve(
         if (document_id := _document_uuid(chunk_id.partition("_p")[0])) is not None
     }
     if not candidate_ids:
-        return []
+        return finish([])
+    started = time.perf_counter()
     try:
         ready_names = document_repository.get_ready_document_names(db, collection_id, candidate_ids)
     except SQLAlchemyError:
-        logger.warning("Document eligibility query failed for collection %s", collection_id)
-        db.rollback()
-        return []
+        with suppress(SQLAlchemyError):
+            db.rollback()
+        timings["eligibility_ms"] = elapsed_ms(started)
+        finish([], failure="postgres_eligibility")
+        raise RetrievalUnavailable("postgres_eligibility") from None
+    timings["eligibility_ms"] = elapsed_ms(started)
     if not ready_names:
-        return []
+        return finish([])
 
-    if mode not in ("hybrid", "hybrid_rerank"):
-        results = [(doc, score) for doc, score in vector_results if _use_ready_document(doc, ready_names)][:k]
-        total_ms = int((time.perf_counter() - t_start) * 1000)
+    if actual_mode == "vector":
+        return finish([(doc, score) for doc, score in vector_results if _use_ready_document(doc, ready_names)][:k])
 
-        print(
-            f"\n{'=' * 30}\n"
-            f"Requested Mode : {mode}\n"
-            f"Actual Mode    : vector\n\n"
-            f"Vector Search  : {vec_ms:>4} ms   (candidates: {len(vector_results)})\n"
-            f"Total Retrieval: {total_ms:>4} ms   (returned: {len(results)})\n"
-            f"{'=' * 30}\n"
-        )
-        return results
+    t_rrf = time.perf_counter()
+    rrf_top_k = settings.RERANK_POOL_K if mode == "hybrid_rerank" else k
+    # Keep the original rank contributions and filter before applying the cutoff.
+    fused = _rrf_fuse(vector_lookup, bm25_results, settings.BM25_RRF_K, len(candidate_chunk_ids))
+    fused = [hit for hit in fused if _document_uuid(hit[0].partition("_p")[0]) in ready_names]
+    timings.update(rrf_ms=elapsed_ms(t_rrf), union_candidates=len(candidate_chunk_ids))
 
-    if actual_mode in ("hybrid", "hybrid_rerank"):
-        t_rrf = time.perf_counter()
-        rrf_top_k = settings.RERANK_POOL_K if mode == "hybrid_rerank" else k
-        # Keep the original rank contributions and filter before applying the cutoff.
-        fused = _rrf_fuse(vector_lookup, bm25_results, settings.BM25_RRF_K, len(candidate_chunk_ids))
-        fused = [hit for hit in fused if _document_uuid(hit[0].partition("_p")[0]) in ready_names]
-        rrf_ms = int((time.perf_counter() - t_rrf) * 1000)
+    # ── Fetch Documents for BM25-only survivors ───────────────────────
+    bm25_only_ids: list[str] = [
+        chroma_id
+        for chroma_id, _, _, _ in fused
+        if chroma_id not in vector_lookup
+    ]
 
-        # ── Fetch Documents for BM25-only survivors ───────────────────────
-        bm25_only_ids: list[str] = [
-            chroma_id
-            for chroma_id, _, _, _ in fused
-            if chroma_id not in vector_lookup
-        ]
-
-        bm25_only_lookup: dict[str, tuple[RetrievedChunk, float]] = {}
-        if bm25_only_ids:
-            try:
-                raw_collection = get_existing_collection_store(str(collection_id))
-                fetched = raw_collection.get(
-                    ids=bm25_only_ids,
-                    include=["documents", "metadatas"],
-                ) if raw_collection is not None else {"ids": []}
-                for i, cid in enumerate(fetched["ids"]):
-                    text = (fetched["documents"] or [])[i] if i < len(fetched["documents"] or []) else ""
-                    meta = (fetched["metadatas"] or [])[i] if i < len(fetched["metadatas"] or []) else {}
-                    bm25_only_lookup[cid] = (
-                        RetrievedChunk(page_content=text, metadata=meta),
-                        0.0,   # no cosine distance — this chunk came from BM25 only
-                    )
-            except Exception as exc:
-                logger.warning(
-                    "Hybrid: Chroma fetch for BM25-only IDs failed — "
-                    "those candidates will be excluded from the result. Error: %s", exc
+    bm25_only_lookup: dict[str, tuple[RetrievedChunk, float]] = {}
+    if bm25_only_ids:
+        try:
+            raw_collection = get_existing_collection_store(str(collection_id))
+            if raw_collection is None:
+                raise RetrievalUnavailable("chroma")
+            fetched = raw_collection.get(ids=bm25_only_ids, include=["documents", "metadatas"])
+            for i, cid in enumerate(fetched["ids"]):
+                text = (fetched["documents"] or [])[i] if i < len(fetched["documents"] or []) else ""
+                meta = (fetched["metadatas"] or [])[i] if i < len(fetched["metadatas"] or []) else {}
+                bm25_only_lookup[cid] = (
+                    RetrievedChunk(page_content=text, metadata=meta),
+                    0.0,   # no cosine distance — this chunk came from BM25 only
                 )
+        except (RetrievalUnavailable, *_CHROMA_FAILURES):
+            fallback_reason = "chroma_hydration_unavailable"
 
-        # ── Construct candidate list ──────────────────────────────────────
-        candidates: list[dict] = []
-        for chroma_id, rrf_score, v_rank, b_rank in fused:
-            if chroma_id in vector_lookup:
-                doc, _dist = vector_lookup[chroma_id]
-            elif chroma_id in bm25_only_lookup:
-                doc, _dist = bm25_only_lookup[chroma_id]
-            else:
-                continue
-            if _chunk_id(doc) != chroma_id or not _use_ready_document(doc, ready_names):
-                continue
-
-            candidates.append({
-                "doc": doc,
-                "chroma_id": chroma_id,
-                "rrf_score": rrf_score,
-                "v_rank": v_rank,
-                "b_rank": b_rank,
-            })
-        candidates = candidates[:rrf_top_k]
-
-        if mode == "hybrid":
-            final: list[tuple[RetrievedChunk, float]] = []
-            for c in candidates[:k]:
-                doc = c["doc"]
-                doc.metadata["_vector_rank"] = c["v_rank"]
-                doc.metadata["_bm25_rank"] = c["b_rank"]
-                doc.metadata["_rrf_score"] = round(c["rrf_score"], 6)
-                doc.metadata["_retrieval_mode"] = "hybrid"
-                final.append((doc, c["rrf_score"]))
-
-            total_ms = int((time.perf_counter() - t_start) * 1000)
-            bm25_only_count = sum(c["v_rank"] is None for c in candidates)
-            print(
-                f"\n{'=' * 30}\n"
-                f"Requested Mode : hybrid\n"
-                f"Actual Mode    : hybrid\n\n"
-                f"Vector Search  : {vec_ms:>4} ms   (candidates: {len(vector_results)})\n"
-                f"BM25 Search    : {bm25_ms:>4} ms   (candidates: {len(bm25_results)})\n"
-                f"RRF Fusion     : {rrf_ms:>4} ms   (union size: {len(candidate_chunk_ids)}, bm25-only in top-k: {bm25_only_count})\n"
-                f"Total Retrieval: {total_ms:>4} ms   (returned: {len(final)})\n"
-                f"{'=' * 30}\n"
-            )
-            return final
-
+    # ── Construct candidate list ──────────────────────────────────────
+    candidates: list[dict] = []
+    for chroma_id, rrf_score, v_rank, b_rank in fused:
+        if chroma_id in vector_lookup:
+            doc, _dist = vector_lookup[chroma_id]
+        elif chroma_id in bm25_only_lookup:
+            doc, _dist = bm25_only_lookup[chroma_id]
         else:
-            # ── Mode: hybrid_rerank ───────────────────────────────────────
-            t_rerank = time.perf_counter()
-            rerank_failed = False
-            try:
-                pairs = [(query_text, c["doc"].page_content) for c in candidates]
-                if pairs:
-                    reranker = _get_reranker(settings.RERANKER_MODEL)
-                    raw_scores = reranker.predict(pairs)
-                    for c, s in zip(candidates, raw_scores):
-                        c["rerank_score"] = float(s)
-                    candidates.sort(key=lambda x: x["rerank_score"], reverse=True)
-                else:
-                    rerank_failed = True
-            except Exception as exc:
-                logger.warning(
-                    "Hybrid+Rerank: CrossEncoder reranker failed (%s). Falling back to RRF top-%d.",
-                    exc, k
-                )
-                rerank_failed = True
-            rerank_ms = int((time.perf_counter() - t_rerank) * 1000)
+            continue
+        if _chunk_id(doc) != chroma_id or not _use_ready_document(doc, ready_names):
+            continue
 
-            final: list[tuple[RetrievedChunk, float]] = []
-            for c in candidates[:k]:
-                doc = c["doc"]
-                doc.metadata["_vector_rank"] = c["v_rank"]
-                doc.metadata["_bm25_rank"] = c["b_rank"]
-                doc.metadata["_rrf_score"] = round(c["rrf_score"], 6)
-                doc.metadata["_retrieval_mode"] = "hybrid_rerank"
-                if not rerank_failed and "rerank_score" in c:
-                    doc.metadata["_rerank_score"] = round(c["rerank_score"], 6)
-                    score_val = c["rerank_score"]
-                else:
-                    doc.metadata["_rerank_score"] = None
-                    score_val = c["rrf_score"]
-                final.append((doc, score_val))
+        candidates.append({
+            "doc": doc,
+            "chroma_id": chroma_id,
+            "rrf_score": rrf_score,
+            "v_rank": v_rank,
+            "b_rank": b_rank,
+        })
+    candidates = candidates[:rrf_top_k]
+    timings["fusion_candidates"] = len(candidates)
+    if not candidates and fallback_reason == "chroma_hydration_unavailable":
+        finish([], failure="chroma")
+        raise RetrievalUnavailable("chroma")
 
-            total_ms = int((time.perf_counter() - t_start) * 1000)
-            actual_log_mode = "hybrid_rerank" if not rerank_failed else "hybrid (rerank fallback)"
-            print(
-                f"\n{'=' * 30}\n"
-                f"Requested Mode : hybrid_rerank\n"
-                f"Actual Mode    : {actual_log_mode}\n\n"
-                f"Vector Search  : {vec_ms:>4} ms   (candidates: {len(vector_results)})\n"
-                f"BM25 Search    : {bm25_ms:>4} ms   (candidates: {len(bm25_results)})\n"
-                f"RRF Fusion     : {rrf_ms:>4} ms   (candidate pool: {len(candidates)})\n"
-                f"CrossEncoder   : {rerank_ms:>4} ms   (reranked: {len(candidates)})\n"
-                f"Total Retrieval: {total_ms:>4} ms   (returned: {len(final)})\n"
-                f"{'=' * 30}\n"
-            )
-            return final
+    if mode == "hybrid":
+        final: list[tuple[RetrievedChunk, float]] = []
+        for c in candidates[:k]:
+            doc = c["doc"]
+            doc.metadata["_vector_rank"] = c["v_rank"]
+            doc.metadata["_bm25_rank"] = c["b_rank"]
+            doc.metadata["_rrf_score"] = round(c["rrf_score"], 6)
+            doc.metadata["_retrieval_mode"] = "hybrid"
+            final.append((doc, c["rrf_score"]))
+
+        return finish(final)
 
     else:
-        # BM25 failed — fall back to trimmed vector results
-        trimmed = [(doc, score) for doc, score in vector_results if _use_ready_document(doc, ready_names)][:k]
-        total_ms = int((time.perf_counter() - t_start) * 1000)
-        print(
-            f"\n{'=' * 30}\n"
-            f"Requested Mode : {mode}\n"
-            f"Actual Mode    : vector   [BM25 unavailable: {fallback_reason}]\n\n"
-            f"Vector Search  : {vec_ms:>4} ms   (candidates: {len(vector_results)})\n"
-            f"Total Retrieval: {total_ms:>4} ms   (returned: {len(trimmed)})\n"
-            f"{'=' * 30}\n"
-        )
-        return trimmed
+        # ── Mode: hybrid_rerank ───────────────────────────────────────
+        t_rerank = time.perf_counter()
+        rerank_failed = False
+        try:
+            pairs = [(query_text, c["doc"].page_content) for c in candidates]
+            if pairs:
+                reranker = _get_reranker(settings.RERANKER_MODEL)
+                raw_scores = reranker.predict(pairs)
+                for c, s in zip(candidates, raw_scores):
+                    c["rerank_score"] = float(s)
+                candidates.sort(key=lambda x: x["rerank_score"], reverse=True)
+            else:
+                rerank_failed = True
+        except Exception:
+            rerank_failed = True
+        timings["rerank_ms"] = elapsed_ms(t_rerank)
+        if rerank_failed:
+            actual_mode = "hybrid"
+            fallback_reason = "reranker_unavailable"
+
+        final: list[tuple[RetrievedChunk, float]] = []
+        for c in candidates[:k]:
+            doc = c["doc"]
+            doc.metadata["_vector_rank"] = c["v_rank"]
+            doc.metadata["_bm25_rank"] = c["b_rank"]
+            doc.metadata["_rrf_score"] = round(c["rrf_score"], 6)
+            doc.metadata["_retrieval_mode"] = "hybrid_rerank"
+            if not rerank_failed and "rerank_score" in c:
+                doc.metadata["_rerank_score"] = round(c["rerank_score"], 6)
+                score_val = c["rerank_score"]
+            else:
+                doc.metadata["_rerank_score"] = None
+                score_val = c["rrf_score"]
+            final.append((doc, score_val))
+
+        return finish(final)
 
 
 def build_citations(retrieved: list[tuple[RetrievedChunk, float]]) -> list[dict]:

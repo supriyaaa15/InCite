@@ -22,6 +22,8 @@ class TestDocumentEligibility(unittest.TestCase):
     def setUp(self):
         for service in (chat_service, chat_service.comparison_service):
             self.enterContext(patch.object(service, "get_llm", side_effect=AssertionError("Unexpected provider call")))
+        # The diagnostics schema uses PostgreSQL arrays, which SQLite does not support.
+        self.enterContext(patch.object(chat_service.query_log_repository, "create"))
         engine = create_engine("sqlite://")
         self.addCleanup(engine.dispose)
         Base.metadata.create_all(engine, tables=[
@@ -246,8 +248,8 @@ class TestDocumentEligibility(unittest.TestCase):
         with patch.object(self.db, "execute", side_effect=fail_eligibility_query), \
              patch.object(self.db, "rollback", wraps=self.db.rollback) as rollback, \
              patch.object(chat_service, "_invoke_with_fallback") as provider:
-            result = self.chat("What is covered?")
-        self.assertEqual(result[1], chat_service._no_confidence_answer()[0])
+            with self.assertRaises(retrieval_service.RetrievalUnavailable):
+                self.chat("What is covered?")
         rollback.assert_called_once()
         provider.assert_not_called()
 
@@ -282,9 +284,9 @@ class TestDocumentEligibility(unittest.TestCase):
 
     def test_qa_provider_failure_reports_error_without_citation_cards(self):
         self.vector_candidates(self.ready)
-        for status, code, plain_attempts in (
-            (401, "invalid_api_key", 2),
-            (429, "rate_limit_exceeded", 0),
+        for status, code, attempts in (
+            (401, "invalid_api_key", 1),
+            (429, "rate_limit_exceeded", 2),
         ):
             with self.subTest(status=status):
                 request = httpx.Request("POST", "https://example.invalid")
@@ -303,8 +305,8 @@ class TestDocumentEligibility(unittest.TestCase):
                     session, answer, reasoning, citations, confidence, followups, *_ = (
                         chat_service.send_message(self.db, self.user_id, self.collection, "What is covered?", None)
                     )
-                self.assertEqual(provider.generate_structured.call_count, 2)
-                self.assertEqual(provider.generate_text.call_count, plain_attempts)
+                self.assertEqual(provider.generate_structured.call_count, attempts)
+                provider.generate_text.assert_not_called()
                 self.assertEqual(answer, "The AI service is temporarily unavailable. Please try again later.")
                 self.assertEqual(reasoning, "")
                 self.assertEqual(confidence, "error")
@@ -334,7 +336,7 @@ class TestDocumentEligibility(unittest.TestCase):
     def test_comparison_and_recommendation_prompts_only_include_eligible_chunks(self):
         self.vector_candidates(self.processing, self.ready, self.deleted, self.second, self.foreign)
         response = SimpleNamespace(summary="Summary", rankings=[], sections=[], follow_up_questions=[])
-        with patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=response) as provider:
+        with patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=(response, "synthetic")) as provider:
             self.chat("Compare ready.pdf and another.pdf")
             self.chat("Which PDF should I read?")
         self.assertEqual(provider.call_count, 2)
@@ -356,7 +358,7 @@ class TestDocumentEligibility(unittest.TestCase):
         self.vector_candidates(*unavailable, self.ready, self.second)
         response = SimpleNamespace(summary="Summary", rankings=[], sections=[], follow_up_questions=[])
         with patch.object(chat_service, "_invoke_with_fallback", return_value=("Answer", "Sources", [], True, ["S1", "S2"], "test")) as qa, \
-             patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=response) as other:
+             patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=(response, "synthetic")) as other:
             self.chat("What is covered?", session_id=session_id)
             self.chat("Compare ready.pdf and another.pdf", session_id=session_id)
             self.chat("Which PDF should I read?", session_id=session_id)
@@ -448,7 +450,7 @@ class TestDocumentEligibility(unittest.TestCase):
         )
         self.vector_candidates(self.ready, self.second)
         response = SimpleNamespace(sections=[], follow_up_questions=[])
-        with patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=response) as provider:
+        with patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=(response, "synthetic")) as provider:
             self.chat("Compare both PDFs", session_id=session_id)
         provider.assert_called_once()
         prompt = provider.call_args.args[0]
@@ -463,7 +465,7 @@ class TestDocumentEligibility(unittest.TestCase):
         )
         self.vector_candidates(self.ready, self.second)
         response = SimpleNamespace(sections=[], follow_up_questions=[])
-        with patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=response) as provider:
+        with patch.object(chat_service.comparison_service, "_llm_structured_call", return_value=(response, "synthetic")) as provider:
             result = self.chat("Compare both PDFs", session_id=session_id)
         self.assertIn("Which documents would you like me to compare?", result[1])
         provider.assert_not_called()

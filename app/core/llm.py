@@ -1,14 +1,20 @@
+import asyncio
+from contextvars import ContextVar
 from functools import lru_cache
 import json
 import os
 import re
+from threading import Lock, Thread
+from time import perf_counter
 from typing import TypeVar
 
-from groq import APIStatusError, APITimeoutError, Groq
+from groq import APIConnectionError, APIError, APIResponseValidationError, APIStatusError, APITimeoutError, AsyncGroq, GroqError
+import httpx
 from groq.types.chat import ChatCompletionMessage
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import settings
+from app.core.observability import elapsed_ms, event
 
 
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
@@ -82,17 +88,72 @@ def _tool_definition(schema: type[BaseModel]) -> dict:
     }}
 
 
+_deadline = ContextVar("generation_deadline", default=None)
+_responding_model = ContextVar("responding_model", default=None)
+_loop_lock = Lock()
+_provider_loop = None
+
+
+def _get_provider_loop():
+    # Keep event-loop and DNS executor shutdown out of the request thread.
+    global _provider_loop
+    with _loop_lock:
+        if _provider_loop is None:
+            loop = asyncio.new_event_loop()
+            Thread(target=loop.run_forever, name="incite-provider", daemon=True).start()
+            _provider_loop = loop
+        return _provider_loop
+
+
 class GroqProvider:
-    def __init__(self, client: Groq, model: str):
-        self._client = client
+    def __init__(self, model: str):
         self._model = model
 
     def _complete(self, prompt: str, **options) -> ChatCompletionMessage:
-        response = self._client.chat.completions.create(
-            model=self._model, messages=[{"role": "user", "content": prompt}],
-            temperature=0.1, n=1, stop=None, stream=False, **options,
-        )
-        return response.choices[0].message
+        attempt_deadline = perf_counter() + settings.LLM_ATTEMPT_TIMEOUT_SECONDS
+        if (deadline := _deadline.get()) is not None:
+            attempt_deadline = min(attempt_deadline, deadline)
+
+        async def send():
+            remaining = attempt_deadline - perf_counter()
+            if remaining <= 0:
+                raise TimeoutError("The provider deadline expired.")
+            timeout = httpx.Timeout(remaining, connect=min(remaining, settings.LLM_CONNECT_TIMEOUT_SECONDS))
+            async with asyncio.timeout(remaining):
+                async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as http:
+                    async with AsyncGroq(
+                        api_key=settings.GROQ_API_KEY, base_url=os.getenv("GROQ_API_BASE"),
+                        timeout=timeout, max_retries=0, http_client=http,
+                    ) as client:
+                        if perf_counter() >= attempt_deadline:
+                            raise TimeoutError("The provider deadline expired.")
+                        return await client.chat.completions.create(
+                            model=self._model, messages=[{"role": "user", "content": prompt}],
+                            temperature=0.1, n=1, stop=None, stream=False, **options,
+                        )
+
+        loop = _get_provider_loop()
+        future = asyncio.run_coroutine_threadsafe(send(), loop)
+        try:
+            response = future.result(timeout=max(0, attempt_deadline - perf_counter()))
+        except TimeoutError:
+            future.cancel()
+            raise TimeoutError("The provider deadline expired.") from None
+
+        choices = getattr(response, "choices", None)
+        if not isinstance(choices, list) or not choices:
+            raise StructuredResponseError("The provider returned no valid choices.")
+        returned_model = getattr(response, "model", None)
+        if isinstance(returned_model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}", returned_model):
+            _responding_model.set(returned_model)
+        message = getattr(choices[0], "message", None)
+        if not isinstance(message, ChatCompletionMessage):
+            raise StructuredResponseError("The provider response did not include a valid message.")
+        if (message.content is not None and not isinstance(message.content, str)) or (
+            message.tool_calls is not None and not isinstance(message.tool_calls, list)
+        ):
+            raise StructuredResponseError("The provider returned invalid message fields.")
+        return message
 
     def generate_text(self, prompt: str) -> str:
         return self._complete(prompt).content or ""
@@ -118,39 +179,100 @@ class GroqProvider:
         raise StructuredResponseError("Groq returned no decodable tool arguments.")
 
 
-def _matches_provider_error(error: Exception, status: int, codes: set[str]) -> bool:
-    if not isinstance(error, APIStatusError):
-        return False
-    if error.status_code == status:
-        return True
-    if not isinstance(error.body, dict):
-        return False
-    details = error.body.get("error", error.body)
-    if not isinstance(details, dict):
-        return False
-    return any(
-        isinstance(value, str) and value.lower() in codes
-        for value in (details.get("code"), details.get("type"))
-    )
+class GenerationUnavailable(Exception):
+    """All eligible provider attempts failed."""
 
 
-def is_quota_error(error: Exception) -> bool:
-    return _matches_provider_error(error, 429, {
-        "rate_limit_exceeded", "quota_exceeded", "insufficient_quota", "resource_exhausted",
-    })
-
-
-def is_transient_error(error: Exception) -> bool:
-    return isinstance(error, APITimeoutError) or _matches_provider_error(error, 503, {
-        "service_unavailable", "unavailable", "timeout", "deadline_exceeded",
-    })
+def classify_provider_error(error: Exception) -> str:
+    if isinstance(error, (StructuredResponseError, ValidationError, APIResponseValidationError)):
+        return "invalid_output"
+    if isinstance(error, (APITimeoutError, TimeoutError)):
+        return "timeout"
+    if isinstance(error, APIConnectionError):
+        return "connection"
+    if isinstance(error, APIStatusError):
+        status = error.status_code
+        body = error.body
+        details = body.get("error", body) if isinstance(body, dict) else {}
+        codes = {
+            value.lower() for key in ("type", "code")
+            if isinstance(details, dict) and isinstance(value := details.get(key), str)
+        }
+        if status == 401 or codes & {"invalid_api_key", "authentication_error"}:
+            return "provider_auth"
+        if status == 429 or codes & {"rate_limit_exceeded", "quota_exceeded", "insufficient_quota", "resource_exhausted"}:
+            return "rate_limit"
+        if status == 408:
+            return "timeout"
+        if status >= 500:
+            return "upstream_error"
+        if status == 400 and "tool_use_failed" in codes:
+            return "invalid_output"
+        if 400 <= status < 500:
+            return "provider_configuration"
+    if isinstance(error, GroqError) and not isinstance(error, APIError):
+        return "provider_configuration"
+    return "provider_error"
 
 
 @lru_cache(maxsize=8)
 def get_llm(model: str | None = None) -> GroqProvider:
-    """Reuse a client for each model in the fallback chain."""
-    client = Groq(
-        api_key=settings.GROQ_API_KEY, base_url=os.getenv("GROQ_API_BASE"),
-        timeout=None, max_retries=2,
-    )
-    return GroqProvider(client, model or settings.LLM_MODEL)
+    return GroqProvider(model or settings.LLM_MODEL)
+
+
+def generate(prompt, schema, *, provider, usable=bool, allow_plain=False):
+    """Advance at most once per model/format within one send and time budget."""
+    started = perf_counter()
+    deadline = started + settings.LLM_TOTAL_TIMEOUT_SECONDS
+    models = dict.fromkeys([settings.LLM_MODEL, *(
+        name.strip() for name in settings.LLM_FALLBACK_MODELS.split(",") if name.strip()
+    )])
+    attempts = 0
+    outcome = "deadline"
+    actual_model = None
+    context = _deadline.set(deadline)
+    try:
+        for model in models:
+            for plain in ((False, True) if allow_plain else (False,)):
+                if attempts >= settings.LLM_MAX_ATTEMPTS or perf_counter() >= deadline:
+                    raise GenerationUnavailable()
+                attempts += 1
+                attempt_started = perf_counter()
+                model_context = _responding_model.set(None)
+                status = None
+                try:
+                    client = provider(model)
+                    if plain:
+                        content = client.generate_text(prompt).strip()
+                        result = parse_structured_content(content, schema)
+                        if result is None and content:
+                            result = content
+                    else:
+                        result = client.generate_structured(prompt, schema)
+                    if not usable(result):
+                        raise StructuredResponseError("The provider returned empty output.")
+                    outcome = "ok"
+                    actual_model = _responding_model.get() or model
+                    return result, actual_model
+                except (GroqError, StructuredResponseError, ValidationError, TimeoutError) as error:
+                    outcome = classify_provider_error(error)
+                    status = error.status_code if isinstance(error, APIStatusError) else None
+                    if outcome in {"provider_auth", "provider_configuration"}:
+                        raise GenerationUnavailable() from None
+                    if outcome != "invalid_output" or plain:
+                        break
+                except Exception:
+                    outcome = "internal_error"
+                    raise
+                finally:
+                    _responding_model.reset(model_context)
+                    event(
+                        "provider_attempt", attempt=attempts, requested_model=model,
+                        model=actual_model, format="plain" if plain else "structured",
+                        outcome=outcome, provider_status=status, elapsed_ms=elapsed_ms(attempt_started),
+                    )
+        raise GenerationUnavailable()
+    finally:
+        _deadline.reset(context)
+        event("generation_completed", mode=schema.__name__, attempts=attempts, model=actual_model,
+              outcome=outcome, elapsed_ms=elapsed_ms(started))

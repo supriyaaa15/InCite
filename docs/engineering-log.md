@@ -899,3 +899,54 @@ The sweep supports keeping the current default for this workload and
 does not establish generated answer quality improvements. See the
 [retrieval evaluation guide](retrieval-evaluation.md#retrieval-depth-sensitivity)
 for the separate result sets, methodology, and limitations.
+
+
+## Production observability and error handling
+
+The earlier daily-quota message treated every exhausted provider chain as quota
+exhaustion, including authentication failures. The neutral user-facing message
+remains. Internal diagnostics now record fixed categories for authentication,
+rate limits, timeout, connection, upstream errors, invalid output and other
+provider failures. The application owns fallback decisions and disables SDK
+retries. The shared defaults are four sends, 5 seconds for connection, up to
+30 seconds for one attempt and 45 seconds for the generation chain. Permanent
+credentials and configuration failures stop immediately. Provider credential
+errors never invalidate an InCite session.
+
+Request IDs correlate safe HTTP completion, retrieval and generation events.
+Worker attempt IDs correlate cleanup and ingestion outcomes without exposing
+filenames or source content. Removed generated recommendation dumps and raw
+datastore exceptions from public health checks. The retrieval benchmark
+consumes structured mode diagnostics instead of parsing stdout. No retrieval
+or citation benchmark was rerun.
+
+PostgreSQL eligibility failures still fail closed. A store outage before
+persistence returns 503, while a genuine evidence miss returns the existing
+refusal. Provider failures intentionally saved to chat history retain HTTP
+200 with the failure marker, including comparisons and recommendations.
+Query diagnostics run in a best-effort transaction after chat persistence and
+reuse the request's database session. If the diagnostic write fails, the
+response can use the persisted session ID without another database read. The request reference is displayed
+live only, and ambiguous save failures direct users to check history before
+resending.
+
+This change requires no schema migration or monitoring service. Readiness
+does not probe Groq or validate Chroma index contents, and provider timeout
+cancellation cannot establish whether an in-flight request was processed.
+
+Verification covered 347 unit cases and 73 disposable PostgreSQL and Chroma
+integration cases across the initial runs and focused reruns. The focused
+reruns corrected references to the replaced provider helper and outage
+assertions that assumed empty fixture history. Provider HTTP was mocked.
+The Vite production build and mocked Chrome workspace checks passed, including
+session preservation during provider failure, request references, redacted
+errors and draft recovery. The Python runs reported existing Pydantic and
+Starlette/AnyIO deprecation warnings.
+
+The pre-commit review separated provider waiting from event-loop and resolver
+shutdown, redacted malformed database configuration errors at startup, and
+distinguished a missing index for ready documents from an empty collection.
+An integration regression forces a PostgreSQL error during the optional
+diagnostic insert and verifies that the already-saved answer and citations
+still reach the client. The review reran the affected provider, privacy,
+eligibility, and persistence tests using mocked HTTP and disposable stores.

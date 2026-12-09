@@ -246,9 +246,12 @@ export default function useWorkspaceChat(token, collectionId) {
       if (signal.aborted || activeLocation.current !== locationKey) return;
       setDraft(text);
       setMessages((current) => current.slice(0, -1));
-      setMessageError(error instanceof TypeError
+      const detail = error instanceof TypeError
         ? "Could not reach InCite. Check your connection and chat history before trying again."
-        : `Could not send your message. ${error.message}`);
+        : error.status === 500 || error.status === undefined
+          ? "Could not confirm your message was saved. Check chat history before trying again."
+          : `Could not send your message. ${error.message}`;
+      setMessageError(error.requestId ? `${detail} Request reference: ${error.requestId}` : detail);
     } finally {
       mutation.current = false;
       if (!signal.aborted) setActivity(null);

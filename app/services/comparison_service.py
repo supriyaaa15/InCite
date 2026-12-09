@@ -10,29 +10,20 @@ responsibility.  This service receives pre-retrieved citations and focuses on:
   - per-document chunk capping for fair coverage (_cap_per_document)
   - resolving which documents to compare (_resolve_target_documents)
   - building a structured LLM prompt per intent
-  - making exactly one LLM call per request (_llm_structured_call)
+  - using the shared bounded provider policy for structured output
 
-Public API
-----------
-recommend(question, citations, recent_user_messages, available_document_names)
-  → tuple[str, list[RecommendedDocument], list[str]]
-
-compare(question, citations, recent_user_messages, all_document_names)
-  → tuple[str, list[ComparisonSection], list[str]]
-
-Both functions return ("", [], []) on any failure — never raises, so chat
-responses are never blocked by recommendation/comparison errors.
+Both operations return the answer, result items, follow-up questions, and the
+responding model when generation ran. Provider exhaustion raises
+GenerationUnavailable for the chat service to persist as a failed turn.
 """
 
-import logging
 
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
-from app.core.llm import get_llm, is_quota_error
+from app.core.llm import generate, get_llm
 from app.schemas.chat import ComparisonSection, RecommendedDocument
 
-logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -182,37 +173,7 @@ def _resolve_target_documents(
 
 
 def _llm_structured_call(prompt: str, schema: type):
-    """Advance to the next model on a quota error or a missing response tool."""
-    models = [settings.LLM_MODEL] + [
-        m.strip() for m in settings.LLM_FALLBACK_MODELS.split(",") if m.strip()
-    ]
-    last_exc: Exception | None = None
-    for model_name in models:
-        try:
-            llm = get_llm(model_name)
-            raw = llm.generate_structured(prompt, schema)
-
-            if raw is None:
-                logger.warning(
-                    "Model %s returned no response tool for %s. Trying the next model.",
-                    model_name, schema.__name__
-                )
-                last_exc = ValueError(
-                    f"{model_name} returned None for {schema.__name__} "
-                    "(structured output parse failure)"
-                )
-                continue  # try the next model
-
-            return raw
-
-        except Exception as e:
-            last_exc = e
-            if is_quota_error(e):
-                logger.warning("Model %s hit quota — trying next model", model_name)
-                continue
-            raise  # non-quota errors propagate immediately
-
-    raise last_exc or RuntimeError("All configured LLM models are unavailable")
+    return generate(prompt, schema, provider=get_llm)
 
 
 def _build_history_block(recent_user_messages: list[str]) -> str:
@@ -247,7 +208,7 @@ def recommend(
     citations: list[dict],
     recent_user_messages: list[str],
     available_document_names: list[str],
-) -> tuple[str, list[RecommendedDocument], list[str]]:
+) -> tuple[str, list[RecommendedDocument], list[str], str | None]:
     """
     Generates ranked document recommendations tailored to the user's goal.
 
@@ -265,22 +226,21 @@ def recommend(
     Returns (summary_message, ranked_documents, follow_up_questions).
     Returns ("", [], []) on any exception — never raises.
     """
-    try:
-        grouped = _group_by_document(citations)
-        capped = _cap_per_document(grouped, n=5)
+    grouped = _group_by_document(citations)
+    capped = _cap_per_document(grouped, n=5)
 
-        doc_blocks = []
-        for doc_name, chunks in capped.items():
-            chunk_text = "\n".join(
-                f"  [Page {c['page_number']}]: {c['chunk_text'][:300]}"
-                for c in chunks
-            )
-            doc_blocks.append(f"Document: {doc_name}\n{chunk_text}")
-        context = "\n\n---\n\n".join(doc_blocks)
+    doc_blocks = []
+    for doc_name, chunks in capped.items():
+        chunk_text = "\n".join(
+            f"  [Page {c['page_number']}]: {c['chunk_text'][:300]}"
+            for c in chunks
+        )
+        doc_blocks.append(f"Document: {doc_name}\n{chunk_text}")
+    context = "\n\n---\n\n".join(doc_blocks)
 
-        history_block = _build_history_block(recent_user_messages)
+    history_block = _build_history_block(recent_user_messages)
 
-        prompt = f"""{history_block}The user is asking for a document recommendation.
+    prompt = f"""{history_block}The user is asking for a document recommendation.
 
 User request: "{question}"
 
@@ -304,38 +264,20 @@ Task:
 4. Write 1-2 sentences explaining why each document matches (or doesn't match) the user's goal, grounded strictly in the retrieved content above.
 5. Rank documents best-first. Return at most 3. If fewer are relevant, return fewer."""
 
-        result: _RecommendationResult = _llm_structured_call(prompt, _RecommendationResult)
+    result, model = _llm_structured_call(prompt, _RecommendationResult)
 
-        # Defensive guard — _llm_structured_call now raises on None, but
-        # kept here as a belt-and-suspenders safety net.
-        print(f"[comparison_service] recommend result: {result}")
-        print(f"[comparison_service] recommend result type: {type(result)}")
-        if result is None:
-            logger.error(
-                "recommend(): _llm_structured_call returned None — "
-                "this should not happen after the None-guard fix. "
-                "Returning empty recommendation."
-            )
-            return "", [], []
-
-        public_rankings = [
-            RecommendedDocument(
-                document_name=r.document_name,
-                rank=r.rank,
-                suitability_label=r.suitability_label,
-                reason=r.reason,
-            )
-            for r in result.rankings[:3]
-        ]
-
-        return result.summary, public_rankings, _validate_followups(result.follow_up_questions)
-
-    except Exception:
-        logger.exception(
-            "recommend(): generation failed. "
-            "Check the print output above for the raw result and its type."
+    public_rankings = [
+        RecommendedDocument(
+            document_name=r.document_name,
+            rank=r.rank,
+            suitability_label=r.suitability_label,
+            reason=r.reason,
         )
-        return "", [], []
+        for r in result.rankings[:3]
+    ]
+
+    return result.summary, public_rankings, _validate_followups(result.follow_up_questions), model
+
 
 
 def compare(
@@ -343,7 +285,7 @@ def compare(
     citations: list[dict],
     recent_user_messages: list[str],
     all_document_names: list[str],
-) -> tuple[str, list[ComparisonSection], list[str]]:
+) -> tuple[str, list[ComparisonSection], list[str], str | None]:
     """
     Generates a structured comparison between two documents.
 
@@ -355,53 +297,52 @@ def compare(
     returns a clarification request with an empty sections list.
     Returns ("", [], []) on any other exception — never raises.
     """
-    try:
-        grouped = _group_by_document(citations)
+    grouped = _group_by_document(citations)
 
-        # Resolve which documents the user wants to compare
-        target_docs = _resolve_target_documents(question, recent_user_messages, grouped)
+    # Resolve which documents the user wants to compare
+    target_docs = _resolve_target_documents(question, recent_user_messages, grouped)
 
-        if target_docs is None:
-            # Cannot determine with confidence — ask for clarification
-            doc_list = ", ".join(all_document_names) or "none found"
-            clarification = (
-                f"Which documents would you like me to compare? "
-                f"Available in this collection: {doc_list}."
-            )
-            return clarification, [], []
+    if target_docs is None:
+        # Cannot determine with confidence — ask for clarification
+        doc_list = ", ".join(all_document_names) or "none found"
+        clarification = (
+            f"Which documents would you like me to compare? "
+            f"Available in this collection: {doc_list}."
+        )
+        return clarification, [], [], None
 
-        # Filter grouped to only target documents and cap chunks
-        target_grouped = {
-            doc: sorted(grouped[doc], key=lambda c: c["score"], reverse=True)[:5]
-            for doc in target_docs
-            if doc in grouped and grouped[doc]
-        }
+    # Filter grouped to only target documents and cap chunks
+    target_grouped = {
+        doc: sorted(grouped[doc], key=lambda c: c["score"], reverse=True)[:5]
+        for doc in target_docs
+        if doc in grouped and grouped[doc]
+    }
 
-        if len(target_grouped) < 2:
-            return (
-                "I couldn't find enough retrieved content for both documents to generate "
-                "a meaningful comparison. Try phrasing your question to mention the "
-                "topic you'd like compared.",
-                [],
-                [],
-            )
+    if len(target_grouped) < 2:
+        return (
+            "I couldn't find enough retrieved content for both documents to generate "
+            "a meaningful comparison. Try phrasing your question to mention the "
+            "topic you'd like compared.",
+            [],
+            [],
+        )
 
-        # Build per-document context blocks
-        doc_blocks = []
-        for doc_name in target_docs:
-            if doc_name not in target_grouped:
-                continue
-            chunk_text = "\n".join(
-                f"  [Page {c['page_number']}]: {c['chunk_text'][:400]}"
-                for c in target_grouped[doc_name]
-            )
-            doc_blocks.append(f"Document: {doc_name}\n{chunk_text}")
-        context = "\n\n---\n\n".join(doc_blocks)
+    # Build per-document context blocks
+    doc_blocks = []
+    for doc_name in target_docs:
+        if doc_name not in target_grouped:
+            continue
+        chunk_text = "\n".join(
+            f"  [Page {c['page_number']}]: {c['chunk_text'][:400]}"
+            for c in target_grouped[doc_name]
+        )
+        doc_blocks.append(f"Document: {doc_name}\n{chunk_text}")
+    context = "\n\n---\n\n".join(doc_blocks)
 
-        history_block = _build_history_block(recent_user_messages)
-        doc_labels = " and ".join(target_docs)
+    history_block = _build_history_block(recent_user_messages)
+    doc_labels = " and ".join(target_docs)
 
-        prompt = f"""{history_block}The user wants a comparison between documents.
+    prompt = f"""{history_block}The user wants a comparison between documents.
 
 User request: "{question}"
 
@@ -422,11 +363,10 @@ Requirements:
 - Do not introduce information not present in the excerpts
 - The sources list must contain exactly: {list(target_docs)}"""
 
-        result: _ComparisonResult = _llm_structured_call(prompt, _ComparisonResult)
+    result, model = _llm_structured_call(prompt, _ComparisonResult)
 
-        message = f"Here is a comparison of {doc_labels}."
-        return message, result.sections, _validate_followups(result.follow_up_questions)
-
-    except Exception:
-        logger.exception("Comparison generation failed — returning empty result")
-        return "", [], []
+    message = (
+        f"Here is a comparison of {doc_labels}." if result.sections
+        else "I couldn't find enough retrieved evidence for a meaningful comparison."
+    )
+    return message, result.sections, _validate_followups(result.follow_up_questions), model
