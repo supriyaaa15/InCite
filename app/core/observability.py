@@ -76,7 +76,7 @@ class RequestDiagnostics:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
-            await self.app(scope, receive, send)
+            await self.routes(scope, receive, send)
             return
 
         identifier = uuid4().hex

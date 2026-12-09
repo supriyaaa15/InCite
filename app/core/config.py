@@ -3,6 +3,8 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.embedding_snapshot import MINILM_MODEL
+
 
 class Settings(BaseSettings):
     """
@@ -31,7 +33,9 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = 1000
     CHUNK_OVERLAP: int = 150
     TOP_K: int = 5
-    EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
+    EMBEDDING_MODEL: str = MINILM_MODEL
+    EMBEDDING_OFFLINE: bool = False
+    EMBEDDING_MODEL_DIR: str = "/opt/incite/models"
 
     # Hybrid retrieval (Phase 4 & Phase 6). RETRIEVAL_MODE controls whether
     # BM25 + RRF and CrossEncoder reranking are used alongside vector search.

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Deployment and startup
+
+- Restricted the Docker build context and runtime copies to backend files and migrations.
+- Pinned MiniLM's model snapshot, added verified offline provisioning, and reused it across app recreation.
+- Serialized lazy MiniLM initialization so concurrent requests share one model.
+
 ### Operations
 
 - Added privacy-safe JSON logs, server-generated request references, stage timings, and worker attempt events.

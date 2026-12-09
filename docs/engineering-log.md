@@ -950,3 +950,80 @@ An integration regression forces a PostgreSQL error during the optional
 diagnostic insert and verifies that the already-saved answer and citations
 still reach the client. The review reran the affected provider, privacy,
 eligibility, and persistence tests using mocked HTTP and disposable stores.
+
+## Docker isolation and offline MiniLM
+
+The earlier local image contained about 221 MB of uploads and 24 MB of
+Git metadata. The candidate uses a default-deny build context and explicit
+copies of backend source and Alembic files. A dependency stage prepares the
+virtual environment from the existing requirements. The Linux amd64 runtime
+passed native PostgreSQL-driver imports, synthetic PDF extraction and Chroma
+search with CPU-only PyTorch and without a compiler or PostgreSQL headers.
+The BuildKit context audit found 69 allowed files, including build inputs.
+The exported candidate's nine layers contained 66 reviewed application
+files, with no private artifacts or credential-pattern matches in the
+application files. Compose no longer overlays the image with the repository
+checkout. The running app and its persistent storage were left in place for review.
+
+The public MiniLM snapshot is pinned at
+`1110a243fdf4706b3f48f1d95db1a4f5529b4d41`. Provisioning verifies every
+allowlisted file and installs the snapshot atomically in an external model
+volume. Docker mounts that volume read-only and validates the snapshot
+before serving requests. Model initialization remains lazy. A lock
+prevents duplicate cold loads and leaves initialization retryable after
+failure. Startup failures now pass through the ASGI lifespan path so a
+missing snapshot stops the API cleanly. The default hybrid configuration
+leaves reranker weights unloaded.
+
+The candidate was tested with networking disabled. The same provisioned
+snapshot was reused across container lifetimes. Three synthetic inputs
+produced identical 384-dimensional vectors in the existing image and the
+candidate. This checks the exercised inputs and runtime, without rescoring
+the existing corpus. The candidate passed all three health routes with
+disposable SQLite and Chroma. Separate PostgreSQL/Chroma integration tests
+covered the affected application paths.
+
+Measurements used the same definitions as the earlier local probe, with
+two fresh processes, a 1,200-vector synthetic index, and six warm calls.
+Docker's image-inspect size decreased from 871 MB to 539 MB. The model
+volume holds about 92 MB outside the image. Docker history reported the
+dependency layer at 1.89 GB before and the runtime virtual-environment
+layer at 1.84 GB after. These layer figures and the image-inspect size are
+different storage metrics.
+
+- Time to the disposable API's first healthy response was 24.9 s before
+  and 21.7 s in the candidate. Snapshot verification separately measured
+  3.27 to 3.32 s on the read-only test bind mount and occurs before readiness.
+- Cached first vector calls took 2.83 to 3.76 s before and 2.27 to 2.54 s
+  in the candidate, measured after startup. Warm calls took 43 to 66 ms
+  before and 45 to 82 ms after, with medians of 53 and 54 ms.
+- Idle process RSS was 466 MiB before and 477 MiB after. RSS after the
+  first vector call was 543 to 544 MiB before and about 558 MiB after.
+  These process values differ from the earlier running-container working
+  set reported by Docker stats.
+
+The small timing samples reflect the local VM, image and mount layouts.
+They do not establish a warm-query or startup speedup for production.
+Plan around one backend worker and treat 1 GiB of memory as an initial
+hosting estimate until production-sized indexing and concurrency are
+measured. Production startup needs the provisioned model volume. The
+offline guarantee covers the pinned MiniLM snapshot.
+
+Verification included 66 distinct focused unit cases and 10 disposable
+PostgreSQL/Chroma integration cases. The initial startup regression
+identified the lifespan error-handling issue, and the focused rerun
+passed. No live provider requests or retrieval-quality experiments were
+run.
+
+
+The final deployment review reused the nine-layer audit and matched all 66
+candidate runtime files to the pending source. A fresh disposable external
+model volume accepted the verified public snapshot with networking disabled.
+Provisioning recovered from a simulated interrupted staging directory, and a
+second invocation verified the installed snapshot without a download. The
+candidate then ran the packaged Alembic chain to `e5f6a7b8c9d0` on disposable
+PostgreSQL 16 and returned HTTP 200 from all three health endpoints with
+disposable Chroma and the model volume mounted read-only. The live database
+was already at that revision. The reviewed Compose configuration matched the
+existing PostgreSQL, Chroma, and upload mounts. The controlled Hub download
+path remains mocked.

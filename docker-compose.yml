@@ -24,12 +24,14 @@ services:
     environment:
       DATABASE_URL: postgresql://incite:incite@db:5432/incite
       CHROMA_PERSIST_PATH: /app/chroma_data
+      EMBEDDING_OFFLINE: "true"
+      EMBEDDING_MODEL_DIR: /opt/incite/models
     ports:
       - "8000:8000"
     volumes:
-      - .:/app
       - ./uploads:/app/uploads
       - chroma_data:/app/chroma_data
+      - embedding_models:/opt/incite/models:ro
     depends_on:
       db:
         condition: service_healthy
@@ -37,3 +39,6 @@ services:
 volumes:
   postgres_data:
   chroma_data:
+  embedding_models:
+    external: true
+    name: ${INCITE_MODEL_VOLUME:-incite_embedding_models}

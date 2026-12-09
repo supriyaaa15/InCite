@@ -102,7 +102,52 @@ The API commits deletion intent to PostgreSQL before acknowledging the request. 
 
 Run one application process and one replica per embedded Chroma store on local persistent storage with working OS locks. The backend Dockerfile sets `--workers 1` explicitly, including when `WEB_CONCURRENCY` is set. Persist both Chroma and uploads across deployments and supply credentials through the runtime environment. The frontend can be built separately with Vite and configured through `VITE_API_BASE_URL` and backend CORS settings.
 
-For upgrades, stop old writers, back up PostgreSQL, Chroma, and uploads, then run `alembic upgrade head` against the intended database. Confirm the revision before starting the new process. Check the liveness and dependency health status codes and confirm that due cleanup resumes.
+For schema-changing upgrades, stop old writers, back up PostgreSQL, Chroma, and uploads, then run `alembic upgrade head` against the intended database. Confirm the revision before starting the new process. Check the liveness and dependency health status codes and confirm that due cleanup resumes.
+
+### Container build and embedding model
+
+For a walkthrough of the container decisions, measurements, and safe rollout
+steps, see the [Docker engineering guide](docker-engineering-guide.md).
+
+The backend image copies only application Python and Alembic files from a
+default-deny build context. Dependency installation happens in a separate
+stage using the existing requirements and CPU-only PyTorch. The runtime
+image carries the virtual environment and backend source. Compose runs the
+image without a source-tree bind mount, and keeps PostgreSQL, Chroma,
+uploads, and the model snapshot on separate mounts. Use the native
+development workflow for source reloads, or rebuild the Compose app image
+after editing backend code.
+
+Provision the public MiniLM snapshot once before starting the Compose app.
+Run these commands from the repository root. The model volume is external
+to Compose and persists across app recreation.
+
+```text
+docker build -t incite:local .
+docker volume create incite_embedding_models
+docker run --rm --mount type=volume,source=incite_embedding_models,target=/opt/incite/models --entrypoint python incite:local -m app.core.embedding_snapshot
+```
+
+Provisioning downloads only the approved files from
+`sentence-transformers/all-MiniLM-L6-v2` at revision
+`1110a243fdf4706b3f48f1d95db1a4f5529b4d41`. For offline provisioning, mount
+an existing copy of the public snapshot read-only and pass its directory
+with `--source`. The provisioner checks each SHA-256 and publishes the
+directory atomically. It reuses a verified directory on repeat runs and
+refuses to replace an incomplete or altered installed snapshot. The cache
+needs about 92 MB separately from the image. To use another external
+volume name, set `INCITE_MODEL_VOLUME` and provision that volume.
+
+Docker runs MiniLM with `EMBEDDING_OFFLINE=true` and mounts the prepared
+snapshot read-only. Startup verifies the files before the API accepts
+requests. If startup reports `embedding_snapshot_unavailable`, check the
+model volume and provision the pinned revision before starting the app.
+The model still loads on first use. A lock prevents concurrent first
+requests from creating multiple models in one process. Successful
+initialization releases the lock for normal inference, and failed
+initialization can be retried. Native development can download the pinned
+default on demand, or can opt into the same offline settings. Hybrid mode
+keeps the optional CrossEncoder weights unloaded.
 
 ### Operational diagnostics
 

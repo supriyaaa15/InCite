@@ -1,40 +1,42 @@
-# Local configuration and credentials
-**/.env
-**/.env.*
+# Default deny. Limit the transferred context to the backend and migrations.
+**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!alembic.ini
+!app/
+app/**
+!app/**/*.py
+!alembic/
+alembic/**
+!alembic/**/*.py
+!alembic/script.py.mako
+
+# Keep private or generated files excluded even if placed under a source tree.
+**/.git
+**/.env*
 **/*.env
-!**/.env.example
 **/.aws
 **/.ssh
 **/.codex
 **/.agents
-
-# Repository metadata
-**/.git
-
-# Local Python and frontend build artifacts
 **/.venv
 **/venv
 **/__pycache__
-**/*.py[cod]
-**/*.egg-info
+**/.cache
 **/.pytest_cache
 **/.mypy_cache
 **/.ruff_cache
-**/.coverage*
-**/htmlcov
 **/node_modules
-frontend/dist
-
-# Persistent application state, backups, and test output
 **/uploads
 **/chroma_data
-**/chroma.sqlite3*
-**/.incite-artifact-locks
 **/postgres_data
 **/backups
+**/evaluation
+**/private
+**/*.pdf
+**/*.sqlite*
+**/*.db
 **/*.dump
-**/*.log
-**/test-results
-**/pytest-of-*
-**/tmp
-**/temp
+**/*.pem
+**/*.key
