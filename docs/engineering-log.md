@@ -1027,3 +1027,45 @@ disposable Chroma and the model volume mounted read-only. The live database
 was already at that revision. The reviewed Compose configuration matched the
 existing PostgreSQL, Chroma, and upload mounts. The controlled Hub download
 path remains mocked.
+
+### Local deployment recovery preparation
+
+The local rollback image packages the previous stable revision
+`fdfe742fbb6efc0dadfc2b1da6acec6714de02fb` from an isolated, allowlisted
+build context. Unchanged Python requirements let it reuse the candidate's nine
+audited layers. The added layers and merged application filesystem passed
+inspection. With disposable PostgreSQL and Chroma, the rollback image reached
+the existing Alembic head, returned HTTP 200 on all three health endpoints, and
+loaded the pinned MiniLM snapshot offline for a synthetic embedding. Its
+Compose override preserves the existing data mounts and configures the legacy
+loader to use the verified snapshot.
+
+For the coordinated backup, the app stopped gracefully and the PostgreSQL
+server stayed online. There were no remaining application database connections,
+in-progress ingestions, or pending deletions. Each archive was checked against
+the quiesced store. A host SQLite check of the first Chroma archive reported a
+full-text index warning, so the original app was restarted before any
+replacement. The host used SQLite 3.53.1. The archived data was then tested
+using the candidate's bundled SQLite 3.46.1 and Chroma. The SQLite and full-text integrity checks passed, and the
+restored Chroma client could enumerate and count records in all collections.
+This verifies recovery in the deployment runtime. Compatibility with the host
+SQLite version remains unverified.
+
+A fresh three-store backup passed verification before the candidate rollout.
+The PostgreSQL archive catalog was readable and a disposable restore matched
+the live revision and row counts. All 63 upload files and 77 Chroma files
+matched the archived checksums. The full Chroma archive reopened in the
+candidate runtime, where SQLite and FTS integrity checks passed. The backup
+and its checksum manifest remain private.
+
+Only the application container was recreated with the audited candidate.
+PostgreSQL stayed on the same container and Alembic revision
+`e5f6a7b8c9d0`. Record counts, persistent mounts, and upload and Chroma
+file checksums were unchanged. The 11-file pinned MiniLM snapshot passed
+verification on a read-only mount. All three health routes returned HTTP 200
+with request IDs that matched structured completion events. The OpenAPI
+contract and local frontend CORS behavior were unchanged. Hybrid retrieval,
+Top-K 5, and one Uvicorn worker remained configured. The clean rollback image
+was retained locally. The local rollout was accepted after these checks.
+Automated rollout verification exercised health and API compatibility. No
+separate manual generation smoke-test result was recorded.
