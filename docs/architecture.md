@@ -147,9 +147,20 @@ metadata. The live response and existing citation JSON use the same optional
 field, so legacy citations remain readable without migration or backfill. The
 UUID identifies the original file, and the one-based physical page comes from
 ingestion. Blank or scanned pages can advance the physical page number without
-contributing text. The text-bearing `page_count` is therefore unsuitable as a
-navigation bound. The viewer uses the trusted page recorded for the original
-upload. The content endpoint accepts a document UUID and serves the entire file.
+contributing text. The text-bearing `page_count` is unsuitable as a
+navigation bound. The reader passes the cited physical page to PDF.js and
+validates it against the parsed
+document's page count. The content endpoint still accepts a UUID and serves the
+whole authenticated file.
+
+Vite publishes the PDF.js module and matching worker as local assets and loads
+them on demand. The client passes the authenticated bytes directly to PDF.js.
+The worker parses them and the UI paints one canvas. Canvas dimensions are
+limited to 4096 pixels per edge and eight million pixels total. A page change
+cancels the previous render. A close or document change aborts pending delivery,
+destroys the PDF loading task and revokes its download Blob URL. The reader
+omits interactive annotations and PDF scripting and supplies no external
+resource URLs.
 
 Use the same pattern for private images or other uploaded files. Authorize
 every read on the server, then confine and open a storage handle before turning

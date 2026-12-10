@@ -4,95 +4,240 @@ import { Button, ErrorState, LoadingState } from "./ui";
 import "../styles/pdf-viewer.css";
 
 const DOCUMENT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const MAX_CANVAS_PIXELS = 8_000_000;
+const MAX_CANVAS_EDGE = 4096;
+const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+const FIT_WIDTH = 2;
 
 export function isNavigableCitation(citation) {
   return typeof citation.document_id === "string" && DOCUMENT_ID.test(citation.document_id)
     && Number.isSafeInteger(citation.page_number) && citation.page_number > 0;
 }
 
-export function supportsCitationPageJump() {
-  // Inline display alone does not establish that the embedded viewer honors
-  // PDF page fragments. Offer exact jumps in the configurations tested here.
-  const browser = navigator.userAgentData;
-  return navigator.pdfViewerEnabled === true && browser?.platform === "Windows" && !browser.mobile
-    && browser.brands.some(({ brand }) => brand === "Google Chrome" || brand === "Microsoft Edge");
+async function loadRenderer() {
+  const [pdfjs, worker] = await Promise.all([
+    import("pdfjs-dist/legacy/build/pdf.mjs"),
+    import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url"),
+  ]);
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  return pdfjs;
 }
 
-export function PdfViewer({ token, documentId, filename, page, navigation, onClose }) {
-  const headingId = useId();
-  const heading = useRef(null);
-  const [attempt, setAttempt] = useState(0);
+function usePdf(token, documentId, attempt) {
   const [result, setResult] = useState(null);
-  const current = result?.documentId === documentId && result.token === token && result.attempt === attempt
-    ? result : null;
-  const canRender = navigator.pdfViewerEnabled === true;
-  const jump = page && supportsCitationPageJump();
-
-  useEffect(() => {
-    heading.current?.focus();
-  }, [documentId, page, navigation]);
-
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
     const { signal } = controller;
-    let objectUrl;
-    api.getDocumentPdf(token, documentId, signal).then((pdf) => {
+    let task;
+    let url;
+
+    async function load() {
+      const pdf = await api.getDocumentPdf(token, documentId, signal);
       if (signal.aborted) return;
-      objectUrl = URL.createObjectURL(pdf);
-      setResult({ documentId, token, attempt, url: objectUrl });
-    }).catch((error) => {
-      if (!signal.aborted) setResult({ documentId, token, attempt, error });
+      url = URL.createObjectURL(pdf);
+      setResult({ token, documentId, attempt, url });
+      const [pdfjs, data] = await Promise.all([loadRenderer(), pdf.arrayBuffer()]);
+      if (signal.aborted) return;
+      task = pdfjs.getDocument({
+        data,
+        enableXfa: false,
+        useWasm: false,
+        useWorkerFetch: false,
+        maxImageSize: 16_000_000,
+        canvasMaxAreaInBytes: 32_000_000,
+      });
+      const document = await task.promise;
+      if (!signal.aborted) setResult({ token, documentId, attempt, document, url });
+    }
+
+    load().catch((error) => {
+      if (!signal.aborted) setResult({ token, documentId, attempt, error, url });
     });
     return () => {
       controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (task) void task.destroy().catch(() => {});
+      if (url) URL.revokeObjectURL(url);
     };
   }, [token, documentId, attempt]);
 
-  const error = current?.error;
-  const unavailable = error?.status === 404;
-  const unauthorized = !token || error?.status === 401 || error?.status === 403;
-  const frameUrl = current?.url && `${current.url}${jump ? `#page=${page}` : ""}`;
+  return result && result.token === token && result.documentId === documentId && result.attempt === attempt ? result : null;
+}
 
+function PdfPage({ document, page, zoom }) {
+  const viewport = useRef(null);
+  const output = useRef(null);
+  const [width, setWidth] = useState(0);
+  const [result, setResult] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
+    observer.observe(viewport.current);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!width) return;
+    let disposed = false;
+    let loadedPage;
+    let task;
+    const target = output.current;
+    const canvas = window.document.createElement("canvas");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", `Physical PDF page ${page}`);
+    viewport.current.scrollTo(0, 0);
+
+    async function render() {
+      loadedPage = await document.getPage(page);
+      if (disposed) {
+        loadedPage.cleanup();
+        return;
+      }
+      const natural = loadedPage.getViewport({ scale: 1 });
+      const size = loadedPage.getViewport({ scale: width * zoom / natural.width });
+      if (!(size.width > 0 && size.height > 0 && Number.isFinite(size.width * size.height))) {
+        throw new Error("Invalid PDF page size");
+      }
+      const density = Math.min(window.devicePixelRatio || 1, 2,
+        MAX_CANVAS_EDGE / size.width, MAX_CANVAS_EDGE / size.height,
+        Math.sqrt(MAX_CANVAS_PIXELS / (size.width * size.height)));
+      canvas.width = Math.max(1, Math.floor(size.width * density));
+      canvas.height = Math.max(1, Math.floor(size.height * density));
+      canvas.style.width = `${size.width}px`;
+      canvas.style.height = `${size.height}px`;
+      task = loadedPage.render({
+        canvas,
+        viewport: size,
+        transform: [canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0],
+        annotationMode: 0,
+      });
+      await task.promise;
+      if (disposed) return;
+      target.replaceChildren(canvas);
+      setResult({ width, zoom, attempt });
+    }
+
+    render().catch(() => {
+      if (!disposed) setResult({ width, zoom, attempt, failed: true });
+    });
+    return () => {
+      disposed = true;
+      task?.cancel();
+      loadedPage?.cleanup();
+      canvas.remove();
+      canvas.width = 0;
+      canvas.height = 0;
+    };
+  }, [document, page, width, zoom, attempt]);
+
+  const ready = result?.width === width && result.zoom === zoom && result.attempt === attempt;
   return (
-    <section className="pdf-viewer" aria-labelledby={headingId}>
-      <header className="pdf-viewer-header">
-        <h2 id={headingId} ref={heading} tabIndex={-1} title={filename}>{filename}</h2>
-        <Button onClick={onClose}>Close PDF</Button>
-      </header>
-      {page && <p className="pdf-viewer-note">Cited physical PDF page {page}.</p>}
-      {unauthorized ? <ErrorState>Sign in with an account that can access this PDF.</ErrorState>
-        : unavailable ? <ErrorState>The original PDF is unavailable.</ErrorState>
-        : error ? <>
-          <ErrorState>Could not load this PDF. Please try again.</ErrorState>
-          <Button onClick={() => setAttempt((value) => value + 1)}>Retry PDF</Button>
-        </>
-        : !frameUrl ? <LoadingState>Loading PDF…</LoadingState>
-        : <>
-          <div className="pdf-viewer-tools">
-            <a className="ui-button" href={current.url} download={filename}>Download PDF</a>
-          </div>
-          {!canRender ? <p className="pdf-viewer-note">Download to open this PDF{page ? ` and go to page ${page}` : ""}.</p>
-            : <>
-              {page && !jump && <p className="pdf-viewer-note">Use the viewer controls to go to page {page}.</p>}
-              <iframe className="pdf-viewer-frame" key={`${frameUrl}:${navigation ?? 0}`}
-                src={frameUrl} title={`PDF: ${filename}`} />
-            </>}
-        </>}
-    </section>
+    <div className="pdf-viewer-scroll" ref={viewport} tabIndex={0} aria-label="PDF page area">
+      {!ready ? <LoadingState>Rendering page {page}…</LoadingState>
+        : result.failed && <ErrorState>
+          Could not render page {page}. Use Download PDF to open the original.
+          <Button onClick={() => setAttempt(attempt + 1)}>Retry page</Button>
+        </ErrorState>}
+      <div className="pdf-viewer-output" ref={output} />
+    </div>
   );
 }
 
-export function PdfViewerDialog({ token, documentId, filename, onClose }) {
+function PageInput({ page, count, onPage }) {
+  const [value, setValue] = useState(String(page));
+  const number = Number(value);
+  const valid = /^\d+$/.test(value) && Number.isSafeInteger(number) && number >= 1 && number <= count;
+  return (
+    <form className="pdf-viewer-controls" onSubmit={(event) => {
+      event.preventDefault();
+      if (valid) {
+        setValue(String(number));
+        onPage(number);
+      }
+    }}>
+      <label>Page <input type="text" inputMode="numeric" value={value} size={4}
+        aria-invalid={!valid} aria-label={`Physical page number, 1 through ${count}`}
+        onChange={(event) => setValue(event.target.value)} /></label>
+      <span>of {count}</span>
+      <Button type="submit" disabled={!valid}>Go</Button>
+      {!valid && <span role="status">Enter 1–{count}.</span>}
+    </form>
+  );
+}
+
+function PdfReader({ document, citedPage, citationPages }) {
+  const count = document.numPages;
+  const initial = citedPage && citedPage <= count ? citedPage : 1;
+  const [page, setPage] = useState(initial);
+  const [zoom, setZoom] = useState(FIT_WIDTH);
+  const pages = citationPages.filter((number) => number <= count);
+  return (
+    <>
+      {citedPage > count && <ErrorState>The cited physical page {citedPage} is outside this {count}-page PDF. Showing page 1.</ErrorState>}
+      <div className="pdf-viewer-toolbar">
+        <div className="pdf-viewer-controls" role="group" aria-label="Page navigation">
+          <Button aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</Button>
+          <PageInput key={page} page={page} count={count} onPage={setPage} />
+          <Button aria-label="Next page" disabled={page >= count} onClick={() => setPage(page + 1)}>›</Button>
+        </div>
+        <div className="pdf-viewer-controls" role="group" aria-label="PDF zoom">
+          <Button aria-label="Zoom out" disabled={zoom === 0} onClick={() => setZoom(zoom - 1)}>−</Button>
+          <Button aria-label="Zoom in" disabled={zoom === ZOOM_LEVELS.length - 1} onClick={() => setZoom(zoom + 1)}>+</Button>
+          <Button aria-pressed={zoom === FIT_WIDTH} onClick={() => setZoom(FIT_WIDTH)}>Fit width</Button>
+          <span role="status">{Math.round(ZOOM_LEVELS[zoom] * 100)}%</span>
+        </div>
+        {pages.length > 1 && <label className="pdf-viewer-controls">Cited page
+          <select value={pages.includes(page) ? page : ""} onChange={(event) => setPage(Number(event.target.value))}>
+            <option value="" disabled>Select a page</option>
+            {pages.map((number) => <option key={number} value={number}>{number}</option>)}
+          </select>
+        </label>}
+      </div>
+      <PdfPage key={page} document={document} page={page} zoom={ZOOM_LEVELS[zoom]} />
+    </>
+  );
+}
+
+export function PdfViewerDialog({ token, documentId, filename, page, navigation, citationPages = [], onClose }) {
   const dialog = useRef(null);
+  const headingId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const result = usePdf(token, documentId, attempt);
+  const error = result?.error;
+
   useEffect(() => {
     if (!dialog.current.open) dialog.current.showModal();
   }, []);
 
   return (
-    <dialog ref={dialog} className="pdf-viewer-dialog" aria-label="PDF preview" onClose={onClose}>
-      <PdfViewer token={token} documentId={documentId} filename={filename} onClose={() => dialog.current.close()} />
+    <dialog ref={dialog} className={`pdf-viewer-dialog${expanded ? " is-expanded" : ""}`}
+      aria-labelledby={headingId} onClose={onClose}>
+      <section className="pdf-viewer">
+        <header className="pdf-viewer-header">
+          <details className="pdf-viewer-filename">
+            <summary id={headingId} title={filename}>{filename}</summary>
+            <p>{filename}</p>
+          </details>
+          <div className="pdf-viewer-controls">
+            {result?.url && <a className="ui-button" href={result.url} download={filename}>Download PDF</a>}
+            <Button aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? "Exit full screen" : "Full screen"}
+            </Button>
+            <Button onClick={() => dialog.current.close()}>Close PDF</Button>
+          </div>
+        </header>
+        {!token || error?.status === 401 || error?.status === 403
+          ? <ErrorState>Sign in with an account that can access this PDF.</ErrorState>
+          : error?.status === 404 ? <ErrorState>The original PDF is unavailable.</ErrorState>
+          : error ? <ErrorState>
+            Could not open this PDF. Try again or download the original if available.
+            <Button onClick={() => setAttempt(attempt + 1)}>Retry PDF</Button>
+          </ErrorState>
+          : !result?.document ? <LoadingState>Loading PDF…</LoadingState>
+          : <PdfReader key={navigation} document={result.document} citedPage={page} citationPages={citationPages} />}
+      </section>
     </dialog>
   );
 }

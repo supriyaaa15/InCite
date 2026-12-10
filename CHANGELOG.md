@@ -4,7 +4,7 @@
 
 ### Research library and chats
 
-- Added authenticated previews of ready PDFs and workspace navigation to physical PDF pages from new citation cards. Older cards retain their excerpts, and a download is available for browsers without inline PDF viewing.
+- Added an authenticated PDF reader with direct physical-page navigation from new citation cards, adjustable zoom, fit width, full-screen reading and download. Older cards retain their excerpts.
 - Added persistent collection and chat renaming to their action menus. Changes appear in the library, sidebar, and workspace while keeping document storage and conversation history tied to the same IDs.
 
 ### Deployment and startup

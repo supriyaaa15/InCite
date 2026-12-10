@@ -199,19 +199,18 @@ focus restoration. A successful save updates the chat row and conversation
 heading from the API response while keeping the selected URL, draft, messages,
 and selected sources.
 
-New citation cards with a document UUID and physical page can open their PDF in
-the existing Sources panel. Verified Windows Chrome and Edge configurations
-offer **Open PDF at page N**. Browsers outside those configurations offer
-**View PDF** and show the cited page for manual navigation. Browsers without
-inline PDF support can download the PDF. Older citations without a UUID keep
-their excerpts and page labels. A deleted PDF leaves its saved excerpt visible
-and opens an unavailable state if the reader tries to view the original.
+Source cards with a trusted document UUID open the authenticated PDF reader at
+the cited physical page. The reader uses a wide modal over the workspace and
+offers a full-screen reading mode. The document library opens the same reader
+at page one. Close or press Escape to return to the current chat, draft and
+sources. On narrow screens the reader uses the viewport and wraps its controls.
+The filename fits on one line and can be expanded to see the full name.
 
-The PDF viewer fetches the original bytes with the authenticated API client and
-uses a temporary Blob URL. It cancels stale requests and revokes URLs when the
-file or account changes, the panel or dialog closes, or the viewer unmounts.
-The Sources panel still collapses, resizes, and opens as a drawer on smaller
-screens. Preview actions preserve the selected conversation, draft, and sources.
+The reader shows the actual PDF page count, previous and next controls, editable
+page navigation, zoom and fit width. Use the cited-page selector to jump among
+citations in the same document without another download. Older citations without
+a UUID retain their excerpts and page labels. Deleted or inaccessible originals
+show an unavailable state. The download uses the authenticated bytes.
 
 ## Release verification
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import AccountFooter from "./AccountFooter";
-import { isNavigableCitation, supportsCitationPageJump } from "./PdfViewer";
+import { isNavigableCitation } from "./PdfViewer";
 import ResourceActions from "./ResourceActions";
 import { Button, ErrorState, IconButton, LoadingState } from "./ui";
 
@@ -154,7 +154,7 @@ export function ResearchSources({ reply, replyNumber, onOpenPdf }) {
                   <p>{citation.excerpt}</p>
                   {isNavigableCitation(citation) && (
                     <Button className="research-source-open" onClick={(event) => onOpenPdf(citation, event.currentTarget)}>
-                      {supportsCitationPageJump() ? `Open PDF at page ${citation.page_number}` : "View PDF"}
+                      {`Open PDF at page ${citation.page_number}`}
                     </Button>
                   )}
                 </details>

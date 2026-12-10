@@ -1152,3 +1152,77 @@ of the deletion race. An offline Linux container check also verified that the
 opened descriptor keeps reading the original bytes after unlink and replacement.
 The frontend production build and `git diff --check` passed. The running app
 and database containers stayed in place.
+
+## Combined Release 2 local rollout
+
+Commit `e464f6b` shipped authenticated PDF delivery and citation navigation alongside the previously committed collection and chat rename endpoints. The local backend image `incite:release2-candidate` had image ID `sha256:c64d7f0a4c1a0672a851e0c229037fcf97a96928d930382620012a5600e0db1e`. Six filesystem layers matched the audited predecessor. The three new layers and the final application directory matched the 66 allowlisted runtime files from the commit, accounting for checkout line endings. The frontend remains a separate build.
+
+On an isolated network, the packaged application applied the existing migration chain to disposable PostgreSQL 16, opened temporary Chroma storage, loaded the pinned MiniLM snapshot offline and produced a 384-dimensional embedding. Synthetic authenticated requests exercised both rename operations and exact PDF delivery. A historical citation restored with a null document UUID.
+
+During the maintenance window the existing recovery point matched the quiesced application. Verification covered archive hashes, a disposable PostgreSQL restore and row-content fingerprints, every upload and Chroma file checksum, and a disposable Chroma restore in the deployment runtime. Only the app container was replaced. The PostgreSQL container and start time, database revision `e5f6a7b8c9d0`, row fingerprints and file inventories were preserved. All three health routes returned 200 with matching request-completion logs. The live schema and the local frontend origin's authenticated PDF preflight passed. The model mount remained read-only with hybrid retrieval, Top-K 5 and one worker. The audited previous app image and compatible Compose override remain available for rollback.
+
+Interactive generation and PDF viewing on live user documents are left for manual testing. Exact native page jumps have been verified on Windows Chrome and Edge. Native mobile and other desktop viewers remain unverified. Legacy citations without a trusted document UUID retain their excerpts without guessed navigation. Opening the cited page provides provenance and does not independently verify the answer.
+
+## Application-controlled PDF reader
+
+The original reader used browser PDF controls to avoid a rendering dependency
+and to reuse authenticated file delivery. Manual acceptance testing exposed the
+limits of that approach. The Sources panel clipped controls, zoom was difficult
+to reach and a citation for physical page 311 could lead to instructions for
+manual navigation. Synthetic browser checks of page fragments had verified
+specific browser configurations and missed the practical reading experience.
+
+The frontend now uses Apache-2.0 PDF.js directly, pinned as
+`pdfjs-dist@6.5.438`. The React-PDF 11 line requires React 19 and a matching
+PDF.js worker. Direct integration kept React 18 and Vite 5 and added only one
+direct dependency. Build with a supported Node version of at least 22.13.
+The standard production build used Node 24.22.1. Vite serves the lazy renderer
+and matching worker locally. PDF bytes stay on the authenticated app-to-browser
+path. The reader opens a wide modal from Sources or the document library and
+offers a full-screen layout, exact physical-page jumps and canvas zoom controls.
+
+Only one page is painted. The viewer caps zoom at three times fit width and
+bounds backing canvases to 4096 pixels per edge and eight million pixels.
+Rendering jobs cancel on navigation and resize. Closing or switching documents
+aborts any outstanding fetch, destroys the parser and worker and revokes the
+download URL. The renderer disables annotations, XFA and WebAssembly and
+omits scripting and external resource loading. The original remains available for authenticated download.
+Canvas provides a visual page with an accessible page label. Text selection,
+interactive PDF forms and a screen-reader text layer are outside this reader's
+scope. PDFs that depend on unbundled font or character-map resources may render
+differently. The endpoint still delivers the full file before rendering.
+
+Chrome displayed distinct synthetic page pixels at desktop and 320 px widths.
+The loopback fixture had 320 physical pages and intentionally reported a
+smaller ingestion page count. Checks covered direct page 311, repeated cited
+page hops, a blank page, different UUIDs sharing one long filename, zoom and
+fit width, out-of-bounds input, full-screen mode, authenticated download,
+unavailable and malformed PDFs, expired-session redirect, stale fetch
+cancellation, worker and Blob cleanup, and preserved chat and draft. The focused eligibility suite passed
+24 tests with two existing Pydantic warnings. The production build passed with
+Vite's chunk-size notice for the lazy renderer. The built reader module was
+about 558 kB minified and 170 kB gzip. The worker was about 1,328 kB on disk and 394 kB in a local gzip check.
+A 68-byte module supplies the worker URL. Vite warns because the reader module
+exceeds its 500 kB threshold. The renderer and worker add download cost on the
+first PDF open. The workspace starts without requesting these assets. npm audit
+surfaced advisories in existing dependencies and none in the added PDF.js tree.
+The Edge headless run aborted before reaching the test app. Live documents and
+physical mobile browsers remain for acceptance testing.
+
+A Chrome smoke check against the existing Vite development server observed
+no renderer, worker or PDF requests on workspace startup. Opening a synthetic
+citation loaded the renderer and a same-origin worker and painted the expected
+canvas pixels. The browser supplied authenticated synthetic responses locally.
+
+The dependency review checked Mozilla's published npm advisories. The pin
+includes the fixes released in 4.2.67 and 6.2.108. PDF.js 6.5.438 does not
+consume the former `isEvalSupported` option. The reader omits the scripting
+sandbox and interactive annotation layer and supplies no remote resource URLs.
+The existing backend retains document authorization and deletion enforcement.
+[Mozilla advisories](https://github.com/mozilla/pdf.js/security/advisories)
+
+For future viewers, verify the request waterfall as well as the build graph.
+Pin the parser and worker together, limit page rendering separately from file
+transfer, and verify real page pixels against a fixture with blank pages and
+distinct page markers. Test the reading layout and keyboard controls where
+users actually open documents. Manual acceptance of the replacement is pending.

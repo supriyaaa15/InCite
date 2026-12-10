@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import useWorkspaceChat from "../hooks/useWorkspaceChat";
 import useWorkspacePanels from "../hooks/useWorkspacePanels";
 import CollectionDialog from "../components/CollectionDialog";
-import { PdfViewer } from "../components/PdfViewer";
+import { isNavigableCitation, PdfViewerDialog } from "../components/PdfViewer";
 import { ResearchNavigation, ResearchSources, WorkspacePanel } from "../components/ResearchWorkspacePanels";
 import ThemeControl from "../components/ThemeControl";
 import WorkspaceMessage from "../components/WorkspaceMessage";
@@ -339,12 +339,15 @@ function ResearchWorkspace({ collectionId, token }) {
       )}
       <WorkspacePanel desktop={desktop} open={sourcesOpen} onClose={(event) => closeDrawer("sources", event)}
         id="research-sources" side="sources" title="Sources">
-        {activePreview && <PdfViewer key={activePreview.citation.document_id}
-          token={token} documentId={activePreview.citation.document_id}
-          filename={activePreview.citation.document_name} page={activePreview.citation.page_number}
-          navigation={activePreview.navigation} onClose={closePdf} />}
         <ResearchSources key={sourceIndex} reply={sourceReply} replyNumber={sourceReplyNumber} onOpenPdf={openPdf} />
       </WorkspacePanel>
+      {activePreview && <PdfViewerDialog key={activePreview.citation.document_id}
+        token={token} documentId={activePreview.citation.document_id}
+        filename={activePreview.citation.document_name} page={activePreview.citation.page_number}
+        navigation={activePreview.navigation} onClose={closePdf}
+        citationPages={[...new Set((sourceReply?.citations ?? [])
+          .filter((citation) => citation.document_id === activePreview.citation.document_id && isNavigableCitation(citation))
+          .map((citation) => citation.page_number))]} />}
       {chatDialog && (
         <CollectionDialog chatSession={chatDialog.session} rename={chatDialog.rename}
           onSubmit={(title) => chat.mutateSession(chatDialog.session.id, chatDialog.rename ? title : undefined)}
