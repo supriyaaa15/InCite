@@ -37,3 +37,10 @@ def lock_owned_active_collection(db: Session, user_id: uuid.UUID, collection_id:
     if collection is None or collection.delete_requested_at is not None:
         raise CollectionNotFoundError()
     return collection
+
+
+def rename_collection(db: Session, user_id: uuid.UUID, collection_id: uuid.UUID, name: str) -> Collection:
+    collection = lock_owned_active_collection(db, user_id, collection_id)
+    collection.name = name
+    db.commit()
+    return collection

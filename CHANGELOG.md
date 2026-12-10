@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Research library and chats
+
+- Added persistent collection and chat renaming to their action menus. Changes appear in the library, sidebar, and workspace while keeping document storage and conversation history tied to the same IDs.
+
 ### Deployment and startup
 
 - Restricted the Docker build context and runtime copies to backend files and migrations.

@@ -314,11 +314,19 @@
   border: 0;
   border-radius: var(--radius-small);
   background: transparent;
-  color: var(--color-error);
+  color: var(--color-text);
   text-align: start;
 }
 
 .library-action-panel button:hover {
+  background: var(--color-selected);
+}
+
+.library-action-panel [data-destructive] {
+  color: var(--color-error);
+}
+
+.library-action-panel [data-destructive]:hover {
   background: var(--color-error-surface);
 }
 

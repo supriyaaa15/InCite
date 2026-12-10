@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, ErrorState } from "./ui";
 
-export default function CollectionDialog({ collection, document, chatSession, onSubmit, onClose }) {
+export default function CollectionDialog({ collection, document, chatSession, rename = false, onSubmit, onClose }) {
   const heading = useId();
   const description = useId();
   const inputId = useId();
@@ -12,7 +12,10 @@ export default function CollectionDialog({ collection, document, chatSession, on
   const [submitting, setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState(null);
   const [requestError, setRequestError] = useState(null);
-  const deleting = Boolean(collection || document || chatSession);
+  const deleting = !rename && Boolean(collection || document || chatSession);
+  const maxLength = chatSession ? 120 : 200;
+  const inputLabel = chatSession ? "Chat title" : "Collection name";
+  const initialValue = rename ? (chatSession?.title ?? collection?.name ?? "") : "";
 
   useEffect(() => {
     mounted.current = true;
@@ -29,8 +32,8 @@ export default function CollectionDialog({ collection, document, chatSession, on
     const name = deleting ? null : input.current.value.trim();
     if (!deleting) {
       const length = Array.from(name).length;
-      if (length < 1 || length > 200) {
-        setValidationError(length < 1 ? "Enter a collection name." : "Use 200 characters or fewer.");
+      if (length < 1 || length > maxLength) {
+        setValidationError(length < 1 ? `Enter a ${inputLabel.toLowerCase()}.` : `Use ${maxLength} characters or fewer.`);
         input.current.focus();
         return;
       }
@@ -50,9 +53,10 @@ export default function CollectionDialog({ collection, document, chatSession, on
     }
   }
 
-  const submitText = chatSession ? "Delete chat" : document ? "Delete document" : deleting ? "Delete collection" : "Create collection";
-  const pendingText = chatSession ? "Deleting chat…" : deleting ? "Requesting deletion..." : "Creating collection...";
-  const title = chatSession ? "Delete this chat?" : document ? "Delete this document?" : deleting ? "Delete this collection?" : "New collection";
+  const resource = chatSession ? "chat" : document ? "document" : "collection";
+  const submitText = rename ? "Save changes" : deleting ? `Delete ${resource}` : "Create collection";
+  const pendingText = rename ? "Saving changes…" : deleting ? "Requesting deletion..." : "Creating collection...";
+  const title = rename ? `Rename ${resource}` : deleting ? `Delete this ${resource}?` : "New collection";
 
   return (
     <dialog
@@ -64,7 +68,7 @@ export default function CollectionDialog({ collection, document, chatSession, on
       onCancel={(event) => { if (inFlight.current) event.preventDefault(); }}
     >
       <h2 id={heading}>{title}</h2>
-      {chatSession && (
+      {deleting && chatSession && (
         <p id={description}>
           <strong className="library-dialog-filename">{chatSession.title || "Untitled chat"}</strong> and its
           messages will be deleted. This cannot be undone.
@@ -77,24 +81,27 @@ export default function CollectionDialog({ collection, document, chatSession, on
           cleanup. Existing chats are kept. This request cannot be undone.
         </p>
       )}
-      {collection && (
+      {deleting && collection && (
         <p id={description}>
           <strong>{collection.name}</strong> will disappear from your library and search.
           Its PDFs and indexed content are scheduled for cleanup. Existing chats are kept.
           This request cannot be undone.
         </p>
       )}
-      {!deleting && <p id={description}>Keep related PDFs together in a collection.</p>}
+      {!deleting && <p id={description}>{rename
+        ? `Choose how this ${resource} appears in InCite.`
+        : "Keep related PDFs together in a collection."}</p>}
 
       {requestError && <ErrorState>{requestError}</ErrorState>}
       <form onSubmit={submit} noValidate aria-busy={submitting}>
         {!deleting && (
           <div className="library-dialog-field">
-            <label htmlFor={inputId}>Collection name</label>
+            <label htmlFor={inputId}>{inputLabel}</label>
             <input
               id={inputId}
               ref={input}
               type="text"
+              defaultValue={initialValue}
               required
               readOnly={submitting}
               aria-invalid={validationError ? true : undefined}
@@ -103,7 +110,7 @@ export default function CollectionDialog({ collection, document, chatSession, on
             />
             <p id={`${inputId}-hint`} className={validationError ? "library-field-error" : undefined}
               role={validationError ? "alert" : undefined}>
-              {validationError || "Up to 200 characters."}
+              {validationError || `Up to ${maxLength} characters.`}
             </p>
           </div>
         )}

@@ -45,5 +45,10 @@ export default function useCollectionLibrary(token) {
     return result;
   }
 
-  return { collections, status, error, retry, create, remove };
+  async function rename(id, name) {
+    const updated = await api.renameCollection(token, id, name);
+    setCollections((previous) => previous.map((item) => item.id === updated.id ? updated : item));
+  }
+
+  return { collections, status, error, retry, create, remove, rename };
 }

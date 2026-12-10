@@ -15,7 +15,7 @@ const sorters = {
 };
 
 export default function CollectionsPage() {
-  const { collections, status, error, retry, create, remove } = useOutletContext();
+  const { collections, status, error, retry, create, remove, rename } = useOutletContext();
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("newest");
   const [openMenu, setOpenMenu] = useState(null);
@@ -33,11 +33,11 @@ export default function CollectionsPage() {
     .filter((collection) => collection.name.toLocaleLowerCase().includes(query))
     .sort(sorters[sort]);
 
-  function openDialog(collection, trigger) {
+  function openDialog(collection, trigger, renaming = false) {
     restoreTarget.current = trigger;
     setOpenMenu(null);
     setMessage(null);
-    setDialog({ collection });
+    setDialog({ collection, renaming });
   }
 
   function closeDialog() {
@@ -50,7 +50,10 @@ export default function CollectionsPage() {
   }
 
   async function submitDialog(name) {
-    if (dialog.collection) {
+    if (dialog.renaming) {
+      await rename(dialog.collection.id, name);
+      setMessage("Collection renamed.");
+    } else if (dialog.collection) {
       const result = await remove(dialog.collection.id);
       setMessage(result?.status === "cleanup_pending"
         ? "Collection removed from your library. File cleanup is pending."
@@ -141,6 +144,7 @@ export default function CollectionsPage() {
                   open={openMenu === collection.id}
                   onOpenChange={(open) => setOpenMenu(open ? collection.id : null)}
                   onDelete={openDialog}
+                  onRename={(item, trigger) => openDialog(item, trigger, true)}
                 />
               ))}
             </div>
@@ -149,7 +153,8 @@ export default function CollectionsPage() {
       )}
 
       {dialog && (
-        <CollectionDialog collection={dialog.collection} onSubmit={submitDialog} onClose={closeDialog} />
+        <CollectionDialog collection={dialog.collection} rename={dialog.renaming}
+          onSubmit={submitDialog} onClose={closeDialog} />
       )}
     </div>
   );

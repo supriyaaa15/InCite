@@ -1,5 +1,6 @@
 import uuid
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session as DBSession
 
 from app.models.chat import ChatSession, Message, MessageRole
@@ -17,6 +18,18 @@ def create_session(
 
 def get_session_by_id(db: DBSession, session_id: uuid.UUID) -> ChatSession | None:
     return db.query(ChatSession).filter(ChatSession.id == session_id).first()
+
+
+def rename_session(db: DBSession, user_id: uuid.UUID, session_id: uuid.UUID, title: str):
+    statement = (
+        update(ChatSession)
+        .where(ChatSession.id == session_id, ChatSession.user_id == user_id)
+        .values(title=title)
+        .returning(ChatSession.id, ChatSession.collection_id, ChatSession.title, ChatSession.created_at)
+    )
+    session = db.execute(statement).mappings().one_or_none()
+    db.commit()
+    return session
 
 
 def list_sessions_by_user(db: DBSession, user_id: uuid.UUID) -> list[ChatSession]:

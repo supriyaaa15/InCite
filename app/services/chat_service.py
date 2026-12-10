@@ -104,6 +104,13 @@ def delete_session(db: Session, user_id: uuid.UUID, session_id: uuid.UUID) -> No
     chat_repository.delete_session(db, session)
 
 
+def rename_session(db: Session, user_id: uuid.UUID, session_id: uuid.UUID, title: str):
+    session = chat_repository.rename_session(db, user_id, session_id, title)
+    if session is None:
+        raise ChatSessionNotFoundError()
+    return session
+
+
 def _invoke_with_fallback(prompt: str) -> tuple[str | None, str, list[str], bool, list[str], str]:
     try:
         result, model = generate(

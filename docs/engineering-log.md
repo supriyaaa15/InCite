@@ -1069,3 +1069,42 @@ Top-K 5, and one Uvicorn worker remained configured. The clean rollback image
 was retained locally. The local rollout was accepted after these checks.
 Automated rollout verification exercised health and API compatibility. No
 separate manual generation smoke-test result was recorded.
+
+## Persistent collection and chat names
+
+Added authenticated PATCH endpoints for collection names and chat titles.
+Requests accept only the corresponding field, trim whitespace, and reject
+blank or overlong values. Collection names keep their 200-character limit and
+duplicate-name behavior. Chat titles allow 120 characters. The collection
+service uses the owned-active row lock to serialize a rename with logical
+deletion. The chat repository uses a single `UPDATE` scoped to the session ID
+and owner. Archived chats remain accessible to their owner and retain their
+messages and citations. Automatic titles are assigned at session creation.
+
+The frontend reuses the library action menu and modal patterns for both
+resources. On success the library or chat state replaces the returned record by
+ID. Collection search, sort, and shortcut labels derive from that shared
+state. Chat title changes leave the active session URL and conversation state
+in place. An API failure leaves the saved label in place and the dialog open.
+
+Keep display metadata independent of storage keys. InCite updates
+`collections.name` through `lock_owned_active_collection` and updates
+`chat_sessions.title` through an owner-scoped statement. UUIDs continue to
+identify collection directories, Chroma collections, and chat routes. That
+separation avoids a migration, file moves, and reindexing for a rename.
+
+The frontend production build passed. A synthetic API used by headless Edge
+verified the light desktop library and the dark workspace at a 390 px browser
+viewport. Checks covered keyboard menus, Enter and Escape, focus restoration,
+validation and API errors, duplicate submission protection, search and sort,
+sidebar updates, and both labels after refresh. Chat refresh kept the selected
+URL, saved messages, and citation cards. Physical devices and screen readers
+were outside this check.
+
+Eight focused tests passed on disposable PostgreSQL 16 and Chroma, with 72
+tests deselected. They covered both PATCH contracts, authentication, foreign
+and missing IDs, validation, deletion winning a concurrent rename, archived
+history, and chat titles surviving a subsequent research answer from a mocked
+provider. The collection test also checked upload paths, Chroma IDs and
+embeddings before and after renaming. Existing Starlette and Pydantic
+deprecation warnings were non-blocking. No live generation was exercised.

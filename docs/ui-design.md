@@ -99,6 +99,12 @@ available while no request is pending. Deletion retains existing chats. A
 202 response removes the collection from the interface and reports that file
 cleanup is pending. A failed request leaves the collection visible.
 
+Collection cards offer **Rename collection** in their action menu. The shared
+dialog prefills the name, validates the trimmed value, and keeps API errors
+inline. After a successful save the library replaces the returned collection by
+ID, keeping the visible cards, name search and sorting, and sidebar shortcuts in
+sync.
+
 ## Collection documents
 
 The collection page shows the collection name and links to the existing chat
@@ -181,6 +187,14 @@ scrollable regions. The composer combines the textarea with a labeled arrow
 button and shows when an answer is being prepared. Enter sends a message and
 Shift+Enter starts a new line.
 
+Chat rows offer **Rename chat** and **Delete chat** in a single action menu.
+The rename dialog prefills the saved title and accepts up to 120 characters.
+Enter submits and Escape cancels before submission. While a save is in progress
+the dialog blocks duplicate submissions. It uses the existing theme tokens and
+focus restoration. A successful save updates the chat row and conversation
+heading from the API response while keeping the selected URL, draft, messages,
+and selected sources.
+
 ## Release verification
 
 Before the final usability refinements, headless Chrome exercised the built frontend against FastAPI with disposable
@@ -209,4 +223,4 @@ shortcuts. The collection detail phase redesigns PDF upload and document
 management. The workspace phase introduces the three panels and retains the
 existing answer, comparison, recommendation, and citation response contracts.
 
-PDF delivery and reliable jumps to physical pages need an authenticated file endpoint and stable citation-to-document IDs. Persisted renaming, true streaming, and server-wide search also need API work. The shell keeps the existing React, Vite, React Router, React Markdown, and CSS stack.
+PDF delivery and reliable jumps to physical pages need an authenticated file endpoint and stable citation-to-document IDs. True streaming and server-wide search also need API work. The shell keeps the existing React, Vite, React Router, React Markdown, and CSS stack.

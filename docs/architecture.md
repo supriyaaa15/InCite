@@ -36,6 +36,29 @@ to prevent previously revoked tokens from becoming valid again.
 - **Local filesystem** holds the original PDFs under `UPLOAD_DIR` and Chroma data under `CHROMA_PERSIST_PATH`.
 - **In-process BM25 indexes** are built lazily from Chroma text and cached per collection. Ingestion and deletion invalidate affected indexes.
 
+### Collection names and chat titles
+
+`PATCH /collections/{collection_id}` updates `name` and returns the existing
+collection response. `PATCH /sessions/{session_id}` updates `title` and
+returns the existing session response. Both endpoints require authentication,
+trim surrounding whitespace, and reject blank values. The limits are 200
+characters for a collection name and 120 for a chat title. Duplicate collection
+names remain valid. An unavailable or foreign ID returns the same 404 response
+as a missing ID.
+
+Collection renaming takes the same owned-active row lock used to coordinate
+logical deletion. A rename that waits behind a committed deletion returns 404.
+Chat renaming applies one update scoped to the session UUID and owner. If a chat
+has already been deleted, the update finds no row. An owner can still rename an
+existing chat retained under an archived collection, consistent with the
+existing history API. The first message sets a title only when it creates a
+session, so subsequent messages preserve a manually assigned title.
+
+Keep display labels separate from resource identity. The PATCH operations write
+the existing `collections.name` or `chat_sessions.title` fields. Upload paths,
+Chroma collection names, and workspace URLs use UUIDs. The changes need no
+schema migration, file movement, or index rebuild.
+
 ## Ingestion and retrieval
 
 Upload validates the PDF and creates a `processing` row. A FastAPI background task extracts text page by page with PyMuPDF, splits it into overlapping word-based chunks, and embeds each batch with the cached SentenceTransformer. Ingestion writes Chroma rows and matching PostgreSQL chunks using the same canonical IDs. Successful ingestion marks the document `ready`. Failure records `failed` and attempts partial-artifact cleanup.

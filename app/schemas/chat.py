@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.models.chat import MessageRole
 
@@ -45,6 +46,12 @@ class ChatResponse(BaseModel):
     comparison_sections: list[ComparisonSection] = []
     is_conversational: bool = False
     source_attribution_unavailable: bool = False
+
+
+class ChatSessionRenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120, pattern=r"^[^\x00]+$")]
 
 
 class ChatSessionResponse(BaseModel):

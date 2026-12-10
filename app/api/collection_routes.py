@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
-from app.schemas.collection import CollectionCreateRequest, CollectionResponse
+from app.schemas.collection import CollectionCreateRequest, CollectionRenameRequest, CollectionResponse
 from app.services import collection_service, deletion_service
 from app.services.collection_service import CollectionNotFoundError
 
@@ -40,6 +40,19 @@ def get_collection(
         return collection_service.get_owned_collection(db, current_user.id, collection_id)
     except CollectionNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found")
+
+
+@router.patch("/{collection_id}", response_model=CollectionResponse)
+def rename_collection(
+    collection_id: uuid.UUID,
+    payload: CollectionRenameRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return collection_service.rename_collection(db, current_user.id, collection_id, payload.name)
+    except CollectionNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
 
 
 @router.delete("/{collection_id}", status_code=status.HTTP_202_ACCEPTED,

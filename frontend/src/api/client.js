@@ -69,6 +69,8 @@ export const api = {
   createCollection: (token, name) =>
     request("/collections", { method: "POST", body: { name }, token }),
   getCollection: (token, collectionId, signal) => request(`/collections/${collectionId}`, { token, signal }),
+  renameCollection: (token, collectionId, name) =>
+    request(`/collections/${collectionId}`, { method: "PATCH", token, body: { name } }),
   deleteCollection: (token, collectionId) =>
     request(`/collections/${collectionId}`, { method: "DELETE", token }),
 
@@ -97,6 +99,8 @@ export const api = {
     }),
   listSessions: (token, signal) => request("/sessions", { token, signal }),
   getSessionMessages: (token, sessionId, signal) => request(`/sessions/${sessionId}/messages`, { token, signal }),
+  renameSession: (token, sessionId, title, signal) =>
+    request(`/sessions/${sessionId}`, { method: "PATCH", token, body: { title }, signal }),
   deleteSession: (token, sessionId, signal) =>
     request(`/sessions/${sessionId}`, { method: "DELETE", token, signal }),
 };

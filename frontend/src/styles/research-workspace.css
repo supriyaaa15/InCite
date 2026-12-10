@@ -222,9 +222,18 @@
   color: var(--color-muted);
 }
 
-.research-session-list .ui-icon-button:hover:not(:disabled) {
-  color: var(--color-error);
-  background: var(--color-error-surface);
+.research-session-list .ui-icon-button:hover:not(:disabled),
+.research-session-list .ui-icon-button[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-selected);
+}
+
+.research-session-actions {
+  position: relative;
+}
+
+.research-session-actions:has([aria-expanded="true"]) {
+  z-index: 1;
 }
 
 .research-documents li {

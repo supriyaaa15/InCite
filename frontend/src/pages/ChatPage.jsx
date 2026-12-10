@@ -63,10 +63,10 @@ function ResearchWorkspace({ collectionId, token }) {
   const showNavigation = visibility?.navigation !== false;
   const showSources = visibility?.sources !== false;
   const [drawer, setDrawer] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [chatDialog, setChatDialog] = useState(null);
   const [pendingFollowUp, setPendingFollowUp] = useState(null);
   const drawerTrigger = useRef(null);
-  const deleteTrigger = useRef(null);
+  const chatActionTrigger = useRef(null);
   const conversation = useRef(null);
   const composerInput = useRef(null);
   const workspace = useRef(null);
@@ -168,13 +168,13 @@ function ResearchWorkspace({ collectionId, token }) {
   }
 
   useLayoutEffect(() => {
-    const trigger = deleteTrigger.current;
-    if (deleteTarget || activity || !trigger) return;
-    deleteTrigger.current = null;
+    const trigger = chatActionTrigger.current;
+    if (chatDialog || activity || !trigger) return;
+    chatActionTrigger.current = null;
     const controls = [trigger, document.getElementById("research-new-chat"),
       document.getElementById("research-navigation-toggle")];
     controls.find((control) => control?.isConnected && !control.disabled && control.getClientRects().length)?.focus();
-  }, [deleteTarget, activity]);
+  }, [chatDialog, activity]);
 
   const navigationOpen = desktop ? showNavigation : drawer === "navigation";
   const sourcesOpen = desktop ? showSources : drawer === "sources";
@@ -196,9 +196,9 @@ function ResearchWorkspace({ collectionId, token }) {
         }} onOpenChat={(id) => {
           chat.openSession(id);
           if (!desktop) setDrawer(null);
-        }} onDeleteChat={(session, trigger) => {
-          deleteTrigger.current = trigger;
-          setDeleteTarget(session);
+        }} onChatAction={(session, trigger, rename) => {
+          chatActionTrigger.current = trigger;
+          setChatDialog({ session, rename });
         }} />
       </WorkspacePanel>
       {desktop && navigationOpen && (
@@ -315,9 +315,10 @@ function ResearchWorkspace({ collectionId, token }) {
         id="research-sources" side="sources" title="Sources">
         <ResearchSources key={sourceIndex} reply={sourceReply} replyNumber={sourceReplyNumber} />
       </WorkspacePanel>
-      {deleteTarget && (
-        <CollectionDialog chatSession={deleteTarget}
-          onSubmit={() => chat.deleteSession(deleteTarget.id)} onClose={() => setDeleteTarget(null)} />
+      {chatDialog && (
+        <CollectionDialog chatSession={chatDialog.session} rename={chatDialog.rename}
+          onSubmit={(title) => chat.mutateSession(chatDialog.session.id, chatDialog.rename ? title : undefined)}
+          onClose={() => setChatDialog(null)} />
       )}
     </div>
   );

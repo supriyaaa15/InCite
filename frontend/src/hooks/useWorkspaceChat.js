@@ -190,17 +190,24 @@ export default function useWorkspaceChat(token, collectionId) {
     else setHistoryRefresh((value) => value + 1);
   }
 
-  async function deleteSession(id) {
+  async function mutateSession(id, title) {
     if (mutation.current || historyLoading) throw new Error("Wait for the current chat action to finish.");
     const { signal } = lifetime.current;
     mutation.current = true;
-    setActivity("deleting");
-    setMessageError(null);
+    const renaming = title !== undefined;
+    setActivity(renaming ? "renaming" : "deleting");
+    if (!renaming) setMessageError(null);
     try {
-      await api.deleteSession(token, id, signal);
+      const updated = renaming
+        ? await api.renameSession(token, id, title, signal)
+        : await api.deleteSession(token, id, signal);
       if (signal.aborted) return;
-      setSessions((current) => (current ?? []).filter((session) => session.id !== id));
-      if (id === sessionId && activeLocation.current === locationKey) selectSession(null, true);
+      if (renaming) {
+        setSessions((current) => (current ?? []).map((session) => session.id === updated.id ? updated : session));
+      } else {
+        setSessions((current) => (current ?? []).filter((session) => session.id !== id));
+        if (id === sessionId && activeLocation.current === locationKey) selectSession(null, true);
+      }
     } finally {
       mutation.current = false;
       if (!signal.aborted) setActivity(null);
@@ -262,7 +269,7 @@ export default function useWorkspaceChat(token, collectionId) {
     collection, collectionError, documents, documentError, retryDocuments, readyCount,
     sessions, sessionError, retrySessions, sessionId, historyLoading, historyError, historyUnavailable, retryHistory, openSession,
     messages: currentHistory ? messages : EMPTY_MESSAGES,
-    sourceIndex: currentHistory ? sourceIndex : -1, setSourceIndex, startNew, deleteSession,
+    sourceIndex: currentHistory ? sourceIndex : -1, setSourceIndex, startNew, mutateSession,
     draft: currentHistory ? draft : "", setDraft, activity, messageError: currentHistory ? messageError : null, canSend, send,
   };
 }

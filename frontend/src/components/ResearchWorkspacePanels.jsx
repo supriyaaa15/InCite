@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import AccountFooter from "./AccountFooter";
+import ResourceActions from "./ResourceActions";
 import { Button, ErrorState, IconButton, LoadingState } from "./ui";
 
 export function WorkspacePanel({ desktop, open, onClose, id, title, side, children }) {
@@ -30,9 +31,10 @@ export function WorkspacePanel({ desktop, open, onClose, id, title, side, childr
   );
 }
 
-export function ResearchNavigation({ collectionId, chat, onNewChat, onOpenChat, onDeleteChat }) {
+export function ResearchNavigation({ collectionId, chat, onNewChat, onOpenChat, onChatAction }) {
   const { collection, documents, documentError, retryDocuments, readyCount, sessions,
     sessionId, sessionError, retrySessions, historyLoading, activity } = chat;
+  const [openMenu, setOpenMenu] = useState(null);
   return (
     <div className="research-nav">
       <div className="research-nav-scroll scroll-region">
@@ -73,8 +75,13 @@ export function ResearchNavigation({ collectionId, chat, onNewChat, onOpenChat, 
                       disabled={Boolean(activity)} aria-current={session.id === sessionId ? "true" : undefined}
                       onClick={() => onOpenChat(session.id)}
                     >{title}</button>
-                    <IconButton label={`Delete chat: ${title}`} disabled={Boolean(activity) || historyLoading}
-                      onClick={(event) => onDeleteChat(session, event.currentTarget)}>×</IconButton>
+                    <ResourceActions label={`Actions for chat: ${title}`} className="research-session-actions"
+                      open={openMenu === session.id} onOpenChange={(open) => setOpenMenu(open ? session.id : null)}
+                      disabled={Boolean(activity) || historyLoading}
+                      items={[
+                        { text: "Rename chat", action: (trigger) => onChatAction(session, trigger, true) },
+                        { text: "Delete chat", action: (trigger) => onChatAction(session, trigger, false), destructive: true },
+                      ]} />
                   </li>
                 );
               })}

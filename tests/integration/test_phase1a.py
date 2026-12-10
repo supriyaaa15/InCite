@@ -228,6 +228,120 @@ def auth(user_id):
     return {"Authorization": f"Bearer {create_access_token(str(user_id))}"}
 
 
+@pytest.mark.parametrize("resource,field,limit", [("collections", "name", 200), ("sessions", "title", 120)])
+def test_rename_validation_and_ownership(corpus, resource, field, limit):
+    identifier = corpus.collection_id if resource == "collections" else corpus.session_id
+    path = f"/{resource}/{identifier}"
+    owner = auth(corpus.owner_id)
+    with TestClient(app) as client:
+        assert client.patch(path, json={field: "Synthetic"}).status_code == 403
+        assert client.patch(path, headers={"Authorization": "Bearer invalid"},
+                            json={field: "Synthetic"}).status_code == 401
+        foreign = client.patch(path, headers=auth(corpus.other_user_id), json={field: "Synthetic"})
+        missing = client.patch(f"/{resource}/{uuid4()}", headers=owner, json={field: "Synthetic"})
+        assert foreign.status_code == missing.status_code == 404
+        assert foreign.json() == missing.json()
+        for invalid in ("", " \t ", "x" * (limit + 1), "x\0y", None):
+            assert client.patch(path, headers=owner, json={field: invalid}).status_code == 422
+        assert client.patch(path, headers=owner, json={field: "Synthetic", "id": str(uuid4())}).status_code == 422
+        exact_limit = "é" * limit
+        renamed = client.patch(path, headers=owner, json={field: f"  {exact_limit} \t"})
+        assert renamed.status_code == 200
+        assert renamed.json()[field] == exact_limit
+        assert renamed.json()["id"] == str(identifier)
+
+
+def test_collection_rename_changes_only_display_name(corpus):
+    identifier = corpus.collection_id
+    owner = auth(corpus.owner_id)
+    path = f"/collections/{identifier}"
+    vector_fields = ["documents", "metadatas", "embeddings"]
+    before_vectors = corpus.store.get(include=vector_fields)
+    with TestClient(app) as client:
+        before = client.get(path, headers=owner).json()
+        documents = client.get(f"{path}/documents", headers=owner).json()
+        sessions = client.get("/sessions", headers=owner).json()
+        file_paths = {doc["id"]: corpus.db.get(Document, UUID(doc["id"])).file_path for doc in documents}
+        renamed = client.patch(path, headers=owner, json={"name": "  Other owned collection  "})
+        assert renamed.status_code == 200
+        assert renamed.json() == {**before, "name": "Other owned collection"}
+        assert client.get(path, headers=owner).json() == renamed.json()
+        assert client.get(f"{path}/documents", headers=owner).json() == documents
+        assert client.get("/sessions", headers=owner).json() == sessions
+        collections = client.get("/collections", headers=owner).json()
+        assert sum(item["name"] == "Other owned collection" for item in collections) == 2
+    with SessionLocal() as db:
+        assert {id_: db.get(Document, UUID(id_)).file_path for id_ in file_paths} == file_paths
+    store = get_existing_collection_store(str(identifier))
+    assert store.name == corpus.store.name
+    after_vectors = store.get(include=vector_fields)
+    for field in ("ids", "documents", "metadatas"):
+        assert after_vectors[field] == before_vectors[field]
+    assert after_vectors["embeddings"].tolist() == before_vectors["embeddings"].tolist()
+
+
+def test_chat_rename_preserves_history_and_manual_title(corpus):
+    owner = auth(corpus.owner_id)
+    chat_path = f"/collections/{corpus.collection_id}/chat"
+    with TestClient(app) as client:
+        created = client.post(chat_path, headers=owner, json={"message": "Hello"})
+        assert created.status_code == 200
+        identifier = created.json()["session_id"]
+        path = f"/sessions/{identifier}"
+        session = next(item for item in client.get("/sessions", headers=owner).json() if item["id"] == identifier)
+        assert session["title"] == "Hello"
+        history = client.get(f"{path}/messages", headers=owner).json()
+        renamed = client.patch(path, headers=owner, json={"title": "  Study notes  "})
+        assert renamed.status_code == 200
+        assert renamed.json() == {**session, "title": "Study notes"}
+        assert client.get(f"{path}/messages", headers=owner).json() == history
+        continued = client.post(chat_path, headers=owner, json={"message": QUESTIONS[0], "session_id": identifier})
+        assert continued.status_code == 200
+        assert continued.json()["session_id"] == identifier
+        saved_history = client.get(f"{path}/messages", headers=owner).json()
+        assert len(saved_history) == len(history) + 2
+        assert continued.json()["citations"] and saved_history[-1]["citations"] == continued.json()["citations"]
+        assert client.delete(f"/collections/{corpus.collection_id}", headers=owner).status_code == 202
+        sessions = client.get("/sessions", headers=owner).json()
+        assert next(item for item in sessions if item["id"] == identifier) == renamed.json()
+        assert client.patch(path, headers=owner, json={"title": "Archived study notes"}).status_code == 200
+        assert client.get(f"{path}/messages", headers=owner).status_code == 200
+
+
+@pytest.mark.parametrize("resource", ["collections", "sessions"])
+def test_rename_waits_for_delete_and_returns_not_found(corpus, resource):
+    collection = resource == "collections"
+    model = Collection if collection else ChatSession
+    identifier = corpus.collection_id if collection else corpus.session_id
+    owner = auth(corpus.owner_id)
+    with TestClient(app) as client, SessionLocal() as deleting, ThreadPoolExecutor(max_workers=1) as pool:
+        row = deleting.scalar(select(model).where(model.id == identifier).with_for_update())
+        blocker = deleting.scalar(text("SELECT pg_backend_pid()"))
+        renamed = pool.submit(client.patch, f"/{resource}/{identifier}", headers=owner,
+                              json={"name" if collection else "title": "Too late"})
+        try:
+            deadline = time.monotonic() + 5
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+                while not connection.scalar(text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE :blocker = ANY(pg_blocking_pids(pid)))"
+                ), {"blocker": blocker}):
+                    assert not renamed.done() and time.monotonic() < deadline, "Rename never waited for the delete lock"
+                    time.sleep(0.01)
+            if collection:
+                deletion_service.request_deletion(deleting, corpus.owner_id, collection_id=identifier)
+            else:
+                deleting.delete(row)
+                deleting.commit()
+        finally:
+            deleting.rollback()
+        assert renamed.result(timeout=5).status_code == 404
+        assert client.patch(f"/{resource}/{identifier}", headers=owner,
+                            json={"name" if collection else "title": "Still too late"}).status_code == 404
+        if collection:
+            deleting.refresh(row)
+            assert row.name == "Synthetic notes" and row.delete_requested_at is not None
+
+
 def signup_account(client):
     email = f"account-{uuid4().hex}@example.com"
     password = "Synthetic-current-password"
