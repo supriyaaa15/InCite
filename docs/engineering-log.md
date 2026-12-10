@@ -1108,3 +1108,47 @@ history, and chat titles surviving a subsequent research answer from a mocked
 provider. The collection test also checked upload paths, Chroma IDs and
 embeddings before and after renaming. Existing Starlette and Pydantic
 deprecation warnings were non-blocking. No live generation was exercised.
+
+## Private PDF viewing and citation page navigation
+
+Added authenticated PDF delivery to ready documents. The document UUID selects
+the file through its active, owned collection. The endpoint returns the full
+original PDF with private, no-store headers. The storage service checks that the
+database path stays within the owner's collection directory, then verifies an
+open handle before any file bytes are sent. The API coordinates open with
+logical deletion and cleanup, then releases its locks before network transfer.
+Deletion prevents new reads. In-flight authorized streams may finish, and
+previously delivered bytes cannot be recalled.
+
+New selected citation cards carry a document UUID from backend retrieval
+metadata. The API and saved citation JSON use the same optional field, so
+legacy records keep their excerpts without a backfill. A citation page is the
+original one-based physical page, even when earlier pages yielded no text.
+Clicking a citation verifies access to the document again. Page navigation tests
+verify the destination and leave semantic evidence review separate.
+
+The document library uses the shared viewer in a dialog. The workspace uses it
+inside Sources so the reply and draft stay in place. The viewer fetches binary
+data with the existing Bearer token, cancels stale loads, and revokes Blob URLs
+when its selection or lifetime ends. Repeated jumps within the same document
+reuse the bytes while reinitializing the native frame for the selected page.
+
+Windows Chrome and Edge displayed the actual synthetic pages in the built
+workspace. Pixel checks confirmed physical pages 2, 3, and 2 again after a blank
+first page, plus the distinct PDF for a second document with the same filename.
+The browser tests used a loopback mock API and real PDF bytes. They also checked
+the 390 px sources drawer, download fallback, expired authentication, saved
+excerpts after deletion, draft preservation, cancellation, and Blob URL
+cleanup. Native mobile browsers and other desktop viewers remain unverified for
+exact jumps. Those viewers get manual page guidance and a download action. If
+consistent exact navigation is needed there, a bounded single-page PyMuPDF
+render is a possible fallback. It would need explicit page, pixel, and worker
+limits for untrusted files. No rendering dependency or database migration was
+needed for this checkpoint.
+
+Verification passed 34 focused unit tests and 15 focused integration tests on
+disposable PostgreSQL 16 and Chroma. Integration coverage included both orders
+of the deletion race. An offline Linux container check also verified that the
+opened descriptor keeps reading the original bytes after unlink and replacement.
+The frontend production build and `git diff --check` passed. The running app
+and database containers stayed in place.

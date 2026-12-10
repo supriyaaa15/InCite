@@ -3,9 +3,10 @@
 // .env file needed.
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 
-async function request(path, { method = "GET", body, formData, token, signal } = {}) {
+async function request(path, { method = "GET", body, formData, token, signal, pdf = false } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (pdf) headers.Accept = "application/pdf";
 
   let requestBody;
   if (formData) {
@@ -47,6 +48,12 @@ async function request(path, { method = "GET", body, formData, token, signal } =
   }
 
   if (res.status === 204) return null;
+  if (pdf) {
+    if (res.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/pdf") {
+      throw new Error("The server did not return a PDF.");
+    }
+    return res.blob();
+  }
   const data = await res.json();
   return data?.confidence === "error" && requestId ? { ...data, requestId } : data;
 }
@@ -87,6 +94,8 @@ export const api = {
     });
   },
   getDocument: (token, documentId) => request(`/documents/${documentId}`, { token }),
+  getDocumentPdf: (token, documentId, signal) =>
+    request(`/documents/${documentId}/content`, { token, signal, pdf: true }),
   deleteDocument: (token, documentId, signal) =>
     request(`/documents/${documentId}`, { method: "DELETE", token, signal }),
 

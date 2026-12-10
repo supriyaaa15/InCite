@@ -267,8 +267,9 @@ class TestDocumentEligibility(unittest.TestCase):
         for excluded in ("deleted", "foreign", "untrusted.pdf"):
             self.assertNotIn(excluded, prompt)
         self.assertEqual(result[3], [
-            {"document_name": "ready.pdf", "page_number": 3, "excerpt": "The marker is blue.", "score": 0.7},
-            {"document_name": "another.pdf", "page_number": 7,
+            {"document_id": self.ready.metadata["document_id"], "document_name": "ready.pdf", "page_number": 3,
+             "excerpt": "The marker is blue.", "score": 0.7},
+            {"document_id": self.second.metadata["document_id"], "document_name": "another.pdf", "page_number": 7,
              "excerpt": "The marker is stored in the cabinet.", "score": 0.6},
         ])
 
@@ -330,7 +331,8 @@ class TestDocumentEligibility(unittest.TestCase):
         self.assertIn("[Page 1, ready.pdf]\nThe marker is blue.", prompt)
         self.assertEqual(result[1], unsupported)
         self.assertEqual(result[3], [
-            {"document_name": "ready.pdf", "page_number": 1, "excerpt": "The marker is blue.", "score": 0.9},
+            {"document_id": self.ready.metadata["document_id"], "document_name": "ready.pdf", "page_number": 1,
+             "excerpt": "The marker is blue.", "score": 0.9},
         ])
 
     def test_comparison_and_recommendation_prompts_only_include_eligible_chunks(self):

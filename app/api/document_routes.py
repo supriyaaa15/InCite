@@ -1,18 +1,22 @@
 import uuid
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.observability import event
 from app.core.collection_artifacts import collection_artifact_lock
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.models.document import DocumentStatus
 from app.models.user import User
 from app.repositories import document_repository
 from app.schemas.document import DocumentResponse
 from app.services import collection_service, deletion_service, ingestion_service
 from app.services.collection_service import CollectionNotFoundError
-from app.services.storage_service import storage_service
+from app.services.storage_service import UnsafeUploadPath, storage_service
 from app.utils.pdf_validator import validate_pdf_file, validate_upload
 from app.utils.upload_errors import UploadValidationError
 
@@ -131,6 +135,58 @@ def get_document(
 ):
     """The frontend polls this to check upload/ingestion status."""
     return _get_owned_document(db, current_user.id, document_id)
+
+
+class OpenPdfResponse(StreamingResponse):
+    """Stream from the already authorized handle and release it on disconnect."""
+
+    def __init__(self, handle, length: int, filename: str):
+        self.handle = handle
+        filename = filename.replace("\\", "/").rsplit("/", 1)[-1] or "document.pdf"
+        super().__init__(iter(lambda: handle.read(64 * 1024), b""), media_type="application/pdf", headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f"inline; filename=\"document.pdf\"; filename*=UTF-8''{quote(filename, safe='')}",
+            "Content-Length": str(length),
+            "X-Content-Type-Options": "nosniff",
+        })
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.handle.close()
+
+
+@router.get("/documents/{document_id}/content", response_class=StreamingResponse,
+            responses={200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}}})
+def get_document_content(
+    document_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    user_id = current_user.id
+    collection_id = _get_owned_document(db, user_id, document_id).collection_id
+    db.rollback()
+    handle = None
+    try:
+        with collection_artifact_lock(collection_id):
+            collection_service.lock_owned_active_collection(db, user_id, collection_id)
+            document = document_repository.lock_by_id(db, document_id, collection_id)
+            if document is None or document.delete_requested_at is not None or document.status != DocumentStatus.ready:
+                raise HTTPException(status_code=404, detail="Document not found")
+            handle, length = storage_service.open_document_pdf(user_id, collection_id, document.file_path)
+            if not 0 < length <= settings.max_upload_size_bytes:
+                raise HTTPException(status_code=404, detail="Document not found")
+            filename = document.filename
+        db.rollback()  # Release database locks before sending bytes to the client.
+        response = OpenPdfResponse(handle, length, filename)
+        handle = None  # The response owns the descriptor once constructed.
+        return response
+    except (CollectionNotFoundError, UnsafeUploadPath, OSError):
+        raise HTTPException(status_code=404, detail="Document not found") from None
+    finally:
+        if handle is not None:
+            handle.close()
 
 
 @router.delete("/documents/{document_id}", status_code=status.HTTP_202_ACCEPTED)

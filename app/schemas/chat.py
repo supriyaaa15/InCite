@@ -17,6 +17,7 @@ class Citation(BaseModel):
     page_number: int
     excerpt: str
     score: float
+    document_id: uuid.UUID | None = None
 
 
 class RecommendedDocument(BaseModel):

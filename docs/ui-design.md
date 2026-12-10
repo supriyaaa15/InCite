@@ -137,6 +137,10 @@ are kept. A successful 202 response hides the row and reports pending cleanup.
 An API failure leaves the row visible and the dialog open for retry or
 cancellation.
 
+Ready documents offer **View PDF** in the document library. The authenticated
+preview opens in a keyboard-dismissible dialog and includes a download action.
+Processing and failed rows keep their existing status and actions.
+
 ## Research workspace
 
 The existing chat route shows research navigation, the conversation, and
@@ -195,6 +199,20 @@ focus restoration. A successful save updates the chat row and conversation
 heading from the API response while keeping the selected URL, draft, messages,
 and selected sources.
 
+New citation cards with a document UUID and physical page can open their PDF in
+the existing Sources panel. Verified Windows Chrome and Edge configurations
+offer **Open PDF at page N**. Browsers outside those configurations offer
+**View PDF** and show the cited page for manual navigation. Browsers without
+inline PDF support can download the PDF. Older citations without a UUID keep
+their excerpts and page labels. A deleted PDF leaves its saved excerpt visible
+and opens an unavailable state if the reader tries to view the original.
+
+The PDF viewer fetches the original bytes with the authenticated API client and
+uses a temporary Blob URL. It cancels stale requests and revokes URLs when the
+file or account changes, the panel or dialog closes, or the viewer unmounts.
+The Sources panel still collapses, resizes, and opens as a drawer on smaller
+screens. Preview actions preserve the selected conversation, draft, and sources.
+
 ## Release verification
 
 Before the final usability refinements, headless Chrome exercised the built frontend against FastAPI with disposable
@@ -223,4 +241,4 @@ shortcuts. The collection detail phase redesigns PDF upload and document
 management. The workspace phase introduces the three panels and retains the
 existing answer, comparison, recommendation, and citation response contracts.
 
-PDF delivery and reliable jumps to physical pages need an authenticated file endpoint and stable citation-to-document IDs. True streaming and server-wide search also need API work. The shell keeps the existing React, Vite, React Router, React Markdown, and CSS stack.
+Exact embedded PDF page jumps depend on the browser viewer. True streaming and server-wide search need API work. The shell keeps the existing React, Vite, React Router, React Markdown, and CSS stack.

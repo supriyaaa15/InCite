@@ -435,7 +435,7 @@ def build_citations(retrieved: list[tuple[RetrievedChunk, float]]) -> list[dict]
 
     retrieve() has already verified eligibility and attached the SQL filename.
 
-    document_id/chunk_index are kept in this internal shape (stripped by
+    document_id/chunk_index are kept in this internal shape (chunk_index is stripped by
     to_public()) so chat_service can reconstruct a stable chunk identifier
     for query_logs without a second round-trip.
     """
@@ -540,6 +540,7 @@ def to_public(citations: list[dict], query: str) -> list[dict]:
     only ever used internally, to build the LLM prompt."""
     return [
         {
+            "document_id":   c["document_id"],
             "document_name": c["document_name"],
             "page_number":   c["page_number"],
             "excerpt":       _best_sentence(c["chunk_text"], query),

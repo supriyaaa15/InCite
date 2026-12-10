@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import AccountFooter from "./AccountFooter";
+import { isNavigableCitation, supportsCitationPageJump } from "./PdfViewer";
 import ResourceActions from "./ResourceActions";
 import { Button, ErrorState, IconButton, LoadingState } from "./ui";
 
@@ -119,7 +120,7 @@ export function ResearchNavigation({ collectionId, chat, onNewChat, onOpenChat, 
   );
 }
 
-export function ResearchSources({ reply, replyNumber }) {
+export function ResearchSources({ reply, replyNumber, onOpenPdf }) {
   const failed = reply?.confidence === "error";
   const citations = failed ? [] : reply?.citations ?? [];
   return (
@@ -151,6 +152,11 @@ export function ResearchSources({ reply, replyNumber }) {
                     <span className="research-source-chevron" aria-hidden="true" />
                   </summary>
                   <p>{citation.excerpt}</p>
+                  {isNavigableCitation(citation) && (
+                    <Button className="research-source-open" onClick={(event) => onOpenPdf(citation, event.currentTarget)}>
+                      {supportsCitationPageJump() ? `Open PDF at page ${citation.page_number}` : "View PDF"}
+                    </Button>
+                  )}
                 </details>
               </li>
             ))}

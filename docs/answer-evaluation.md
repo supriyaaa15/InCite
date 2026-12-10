@@ -63,6 +63,14 @@ model's source selection, and the final displayed cards as separate artifacts.
 The backend checks that selected IDs refer to supplied passages. Reviewers still
 decide whether each cited passage supports the associated claims.
 
+Source navigation is a separate check. Verify that a new citation's document
+UUID opens the authorized original PDF at its one-based physical page, including
+when blank or scanned pages precede the citation. Use duplicate display names to
+test that the link follows the UUID. Legacy and deleted-document citations can
+retain useful excerpts even when the original page cannot be opened. A correct
+page jump establishes file and page identity. Claim-level support still requires
+reviewing the answer against the evidence.
+
 Saved cases may include an optional `attribution` object with `prompt_sources`
 (local ID to canonical chunk ID), `emitted`, `accepted`, `rejected`,
 `duplicates`, and `missing`. Capture the displayed cards in the existing

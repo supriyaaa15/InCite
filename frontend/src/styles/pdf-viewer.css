@@ -1,0 +1,54 @@
+.pdf-viewer {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  background: var(--color-surface);
+}
+
+.pdf-viewer-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.pdf-viewer-header h2 {
+  flex: 1 1 10rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+}
+
+.pdf-viewer-note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+
+.pdf-viewer-frame {
+  display: block;
+  width: 100%;
+  height: clamp(20rem, 52dvh, 38rem);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+
+.pdf-viewer-dialog {
+  width: min(64rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.pdf-viewer-dialog::backdrop {
+  background: rgb(0 0 0 / 48%);
+}
+
+.pdf-viewer-dialog .pdf-viewer-frame {
+  height: clamp(18rem, 68dvh, 50rem);
+}

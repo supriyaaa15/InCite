@@ -1,12 +1,14 @@
 """Exercise Phase 1A against migrated PostgreSQL 16 and embedded Chroma."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import re
 import time
-from threading import Barrier
+from threading import Barrier, Event
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -226,6 +228,148 @@ def names(results):
 
 def auth(user_id):
     return {"Authorization": f"Bearer {create_access_token(str(user_id))}"}
+
+
+def add_preview_pdf(corpus, content, *, collection_id=None, ready=True):
+    collection_id = collection_id or corpus.collection_id
+    document_id = uuid4()
+    owner_id = corpus.db.get(Collection, collection_id).user_id
+    directory = Path(settings.UPLOAD_DIR) / str(owner_id) / str(collection_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{document_id}.pdf"
+    with fitz.open() as pdf:
+        pdf.new_page()
+        pdf.new_page().insert_text((72, 72), content)
+        pdf.save(path)
+    corpus.db.add(Document(id=document_id, collection_id=collection_id, filename="Shared name.pdf",
+                           file_path=str(path), status=DocumentStatus.ready if ready else DocumentStatus.processing,
+                           page_count=1))
+    corpus.db.commit()
+    return document_id, path
+
+
+def test_pdf_content_requires_owner_and_ready_document(corpus):
+    first, first_pdf = add_preview_pdf(corpus, "First synthetic PDF")
+    second, second_pdf = add_preview_pdf(corpus, "Distinct PDF with the same display name")
+    processing, _ = add_preview_pdf(corpus, "Not ready", ready=False)
+    owner = auth(corpus.owner_id)
+    with TestClient(app) as client:
+        path = f"/documents/{first}/content"
+        assert client.get(path).status_code == 403
+        assert client.get(path, headers={"Authorization": "Bearer invalid"}).status_code == 401
+        foreign = client.get(path, headers=auth(corpus.other_user_id))
+        missing = client.get(f"/documents/{uuid4()}/content", headers=owner)
+        assert foreign.status_code == missing.status_code == 404
+        assert foreign.json() == missing.json()
+        assert client.get(f"/documents/{processing}/content", headers=owner).status_code == 404
+        response = client.get(path, headers={**owner, "Range": "bytes=0-10"})
+        assert response.status_code == 200 and response.content == first_pdf.read_bytes()
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["content-disposition"] == "inline; filename=\"document.pdf\"; filename*=UTF-8''Shared%20name.pdf"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert "accept-ranges" not in response.headers
+        other_preview = client.get(f"/documents/{second}/content", headers=owner)
+        assert other_preview.status_code == 200 and other_preview.content == second_pdf.read_bytes() != response.content
+        assert client.delete(f"/documents/{first}", headers=owner).status_code == 202
+        assert first_pdf.is_file()
+        deleted = client.get(path, headers=owner)
+        assert deleted.status_code == 404 and deleted.json() == missing.json()
+        assert client.delete(f"/collections/{corpus.collection_id}", headers=owner).status_code == 202
+        assert second_pdf.is_file()
+        pending_parent = client.get(f"/documents/{second}/content", headers=owner)
+        assert pending_parent.status_code == 404 and pending_parent.json() == missing.json()
+
+
+def test_pdf_content_rejects_missing_files_paths_and_links(corpus, tmp_path):
+    identifier, owned_pdf = add_preview_pdf(corpus, "Allowed fixture")
+    outside = tmp_path / "outside.pdf"
+    outside.write_bytes(owned_pdf.read_bytes())
+    alias = owned_pdf.with_name("alias.pdf")
+    os.link(outside, alias)
+    owner = auth(corpus.owner_id)
+    with TestClient(app) as client:
+        for path in (outside, owned_pdf.with_name("missing.pdf"), owned_pdf.parent / ".." / owned_pdf.parent.name / owned_pdf.name, alias):
+            corpus.db.get(Document, identifier).file_path = str(path)
+            corpus.db.commit()
+            response = client.get(f"/documents/{identifier}/content", headers=owner)
+            assert response.status_code == 404 and response.json() == {"detail": "Document not found"}
+
+
+def test_pdf_content_rejects_linked_collection_directory(corpus, tmp_path):
+    identifier, owned_pdf = add_preview_pdf(corpus, "Allowed fixture", collection_id=corpus.second_owned_id)
+    real_directory = tmp_path / "moved-files"
+    owned_pdf.parent.rename(real_directory)
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(real_directory), str(owned_pdf.parent))
+    else:
+        owned_pdf.parent.symlink_to(real_directory, target_is_directory=True)
+    try:
+        with TestClient(app) as client:
+            denied = client.get(f"/documents/{identifier}/content", headers=auth(corpus.owner_id))
+            assert denied.status_code == 404
+    finally:
+        if os.name == "nt":
+            owned_pdf.parent.rmdir()
+        else:
+            owned_pdf.parent.unlink()
+
+
+def test_pdf_content_inflight_read_survives_logical_and_physical_cleanup(corpus, monkeypatch):
+    identifier, pdf = add_preview_pdf(corpus, "Already authorized bytes")
+    expected = pdf.read_bytes()
+    opened, resume = Event(), Event()
+    stream = document_routes.OpenPdfResponse.__call__
+
+    async def pause_after_open(self, scope, receive, send):
+        opened.set()
+        if not await asyncio.to_thread(resume.wait, 12):
+            pytest.fail("Timed out waiting to resume the in-flight PDF stream")
+        await stream(self, scope, receive, send)
+
+    monkeypatch.setattr(document_routes.OpenPdfResponse, "__call__", pause_after_open)
+    headers = auth(corpus.owner_id)
+    pdf_route = f"/documents/{identifier}/content"
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        requested = pool.submit(client.get, pdf_route, headers=headers)
+        try:
+            assert opened.wait(8), "PDF never acquired a file handle"
+            assert client.delete(f"/documents/{identifier}", headers=headers).status_code == 202
+            assert client.get(pdf_route, headers=headers).status_code == 404
+            result, _ = deletion_cleanup._cleanup_target(corpus.collection_id, identifier)
+            if os.name == "nt" and pdf.exists():
+                # Windows can defer unlinking an open descriptor. Cleanup retries.
+                assert result == "retry_scheduled"
+            else:
+                assert result == "completed" and not pdf.exists()
+        finally:
+            resume.set()
+        response = requested.result(timeout=12)
+        assert response.status_code == 200 and response.content == expected
+        assert client.get(pdf_route, headers=headers).status_code == 404
+
+
+def test_pdf_content_rechecks_deletion_after_waiting_for_artifact_lock(corpus, monkeypatch):
+    identifier, pdf = add_preview_pdf(corpus, "Must not be delivered after deletion wins")
+    waiting = Event()
+
+    @contextmanager
+    def observed_lock(collection_id):
+        waiting.set()
+        with collection_artifact_lock(collection_id):
+            yield
+
+    monkeypatch.setattr(document_routes, "collection_artifact_lock", observed_lock)
+    headers = auth(corpus.owner_id)
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        with collection_artifact_lock(corpus.collection_id):
+            requested = pool.submit(client.get, f"/documents/{identifier}/content", headers=headers)
+            assert waiting.wait(8), "PDF request did not reach the artifact lock"
+            assert client.delete(f"/documents/{identifier}", headers=headers).status_code == 202
+            assert pdf.is_file()
+        response = requested.result(timeout=8)
+        assert response.status_code == 404 and response.json() == {"detail": "Document not found"}
 
 
 @pytest.mark.parametrize("resource,field,limit", [("collections", "name", 200), ("sessions", "title", 120)])
@@ -1087,7 +1231,7 @@ def test_http_citation_preserves_physical_pdf_page_and_excerpt(corpus, monkeypat
         encode=lambda texts: SimpleNamespace(tolist=lambda: [[1.0, 0.0] for _ in texts]),
     ))
     document_id = uuid4()
-    pdf = scratch / "uploads" / f"{document_id}.pdf"
+    pdf = Path(settings.UPLOAD_DIR) / str(corpus.owner_id) / str(corpus.second_owned_id) / f"{document_id}.pdf"
     pdf.parent.mkdir(parents=True, exist_ok=True)
     with fitz.open() as fixture:
         fixture.new_page()  # A blank first page must still count toward physical page numbering.
@@ -1110,12 +1254,20 @@ def test_http_citation_preserves_physical_pdf_page_and_excerpt(corpus, monkeypat
         )
         assert response.status_code == 200, response.text
         body = response.json()
-        history = client.get(f"/sessions/{body['session_id']}/messages", headers=headers)
+        history_path = f"/sessions/{body['session_id']}/messages"
+        history = client.get(history_path, headers=headers)
+        doc_path = f"/documents/{document_id}"
+        delivered = client.get(f"{doc_path}/content", headers=headers)
+        assert delivered.status_code == 200 and delivered.content == pdf.read_bytes()
+        assert client.delete(doc_path, headers=headers).status_code == 202
+        assert client.get(f"{doc_path}/content", headers=headers).status_code == 404
+        assert client.get(history_path, headers=headers).json() == history.json()
 
     [(schema, prompt)] = provider
     assert schema == "AnswerWithReasoning"
     assert "[Page 2, fixture.pdf]\nFixture overview. The calibration marker is blue." in prompt
     [card] = body["citations"]
+    assert card["document_id"] == str(document_id)
     assert card["document_name"] == "fixture.pdf"
     assert card["page_number"] == 2
     assert card["excerpt"] == "The calibration marker is blue."
@@ -1124,6 +1276,20 @@ def test_http_citation_preserves_physical_pdf_page_and_excerpt(corpus, monkeypat
     assert corpus.db.scalar(
         select(QueryLog.retrieved_chunk_ids).join(Message).where(Message.session_id == UUID(body["session_id"]))
     ) == [f"{document_id}_p2_c0"]
+
+
+def test_legacy_citation_still_restores_without_a_document_id(corpus):
+    legacy_card = {"document_name": "Shared name.pdf", "page_number": 2, "excerpt": "Earlier excerpt.", "score": 0.9}
+    message = corpus.db.scalar(select(Message).where(Message.session_id == corpus.session_id,
+                                                     Message.role == MessageRole.assistant))
+    message.citations = [legacy_card]
+    corpus.db.commit()
+    with TestClient(app) as client:
+        history = client.get(f"/sessions/{corpus.session_id}/messages", headers=auth(corpus.owner_id))
+    assert history.status_code == 200
+    assert history.json()[-1]["citations"] == [{**legacy_card, "document_id": None}]
+    corpus.db.refresh(message)
+    assert message.citations == [legacy_card]
 
 
 @pytest.mark.parametrize("source_ids,selected_pages", [
@@ -1163,6 +1329,7 @@ def test_http_saves_selected_sources_and_keeps_full_retrieval_log(corpus, monkey
     assert body["message"] == "A readable answer."
     assert body["source_attribution_unavailable"] is (not selected_pages)
     assert [item["page_number"] for item in body["citations"]] == selected_pages
+    assert all(item["document_id"] == str(document_id) for item in body["citations"])
     assert history.json()[-1]["citations"] == body["citations"]
     assert "source_attribution_unavailable" not in history.json()[-1]
     log = corpus.db.scalar(select(QueryLog).join(Message).where(Message.session_id == UUID(body["session_id"])))

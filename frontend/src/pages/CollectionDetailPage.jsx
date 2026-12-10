@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import CollectionDialog from "../components/CollectionDialog";
+import { PdfViewerDialog } from "../components/PdfViewer";
 import { Button, EmptyState, ErrorState, LoadingState } from "../components/ui";
 import "../styles/documents.css";
 
@@ -18,7 +19,7 @@ function DocumentIcon({ upload = false }) {
   );
 }
 
-function DocumentRow({ item, onDelete }) {
+function DocumentRow({ item, onDelete, onView }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -50,9 +51,14 @@ function DocumentRow({ item, onDelete }) {
         <p>{item.page_count == null ? "PDF" : `PDF · ${item.page_count} ${item.page_count === 1 ? "page" : "pages"}`}</p>
       </div>
       <span className={`status-badge status-${item.status}`}>{item.status}</span>
-      <Button className="document-library-delete" aria-label={`Delete ${item.filename}`} onClick={() => onDelete(item)}>
-        Delete
-      </Button>
+      <div className="document-library-actions">
+        {item.status === "ready" && <Button aria-label={`View PDF: ${item.filename}`} onClick={() => onView(item)}>
+          View PDF
+        </Button>}
+        <Button className="document-library-delete" aria-label={`Delete ${item.filename}`} onClick={() => onDelete(item)}>
+          Delete
+        </Button>
+      </div>
       {item.status === "failed" && (
         <p className="document-library-failure">{item.error_message || "This PDF could not be processed."}</p>
       )}
@@ -73,12 +79,15 @@ function CollectionDocuments({ collectionId, token }) {
   const [dragging, setDragging] = useState(false);
   const [search, setSearch] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [preview, setPreview] = useState(null);
   const fileInput = useRef(null);
   const documentsHeading = useRef(null);
   const mutations = useRef(null);
   const uploadInFlight = useRef(false);
   const deletionAccepted = useRef(false);
   const dragDepth = useRef(0);
+
+  useEffect(() => setPreview(null), [token]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -298,11 +307,17 @@ function CollectionDocuments({ collectionId, token }) {
           </div>
         ) : (
           <ul className="document-library-list">
-            {visibleDocuments.map((item) => <DocumentRow key={item.id} item={item} onDelete={setDeleteTarget} />)}
+            {visibleDocuments.map((item) => <DocumentRow key={item.id} item={item} onDelete={setDeleteTarget}
+              onView={(document) => setPreview({ document, token })} />)}
           </ul>
         )}
       </section>
 
+      {preview && preview.token === token && (
+        <PdfViewerDialog key={preview.document.id} token={token}
+          documentId={preview.document.id} filename={preview.document.filename}
+          onClose={() => setPreview(null)} />
+      )}
       {deleteTarget && (
         <CollectionDialog document={deleteTarget} onSubmit={deleteDocument} onClose={() => {
           setDeleteTarget(null);

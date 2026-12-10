@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import useWorkspaceChat from "../hooks/useWorkspaceChat";
 import useWorkspacePanels from "../hooks/useWorkspacePanels";
 import CollectionDialog from "../components/CollectionDialog";
+import { PdfViewer } from "../components/PdfViewer";
 import { ResearchNavigation, ResearchSources, WorkspacePanel } from "../components/ResearchWorkspacePanels";
 import ThemeControl from "../components/ThemeControl";
 import WorkspaceMessage from "../components/WorkspaceMessage";
@@ -65,15 +66,22 @@ function ResearchWorkspace({ collectionId, token }) {
   const [drawer, setDrawer] = useState(null);
   const [chatDialog, setChatDialog] = useState(null);
   const [pendingFollowUp, setPendingFollowUp] = useState(null);
+  const [preview, setPreview] = useState(null);
   const drawerTrigger = useRef(null);
   const chatActionTrigger = useRef(null);
   const conversation = useRef(null);
   const composerInput = useRef(null);
+  const pdfTrigger = useRef(null);
   const workspace = useRef(null);
   const panels = useWorkspacePanels(workspace, {
     navigationOpen: desktop && showNavigation,
     sourcesOpen: desktop && showSources,
   });
+
+  useEffect(() => {
+    setPreview(null);
+    pdfTrigger.current = null;
+  }, [token, sessionId]);
 
   useEffect(() => {
     try {
@@ -131,6 +139,7 @@ function ResearchWorkspace({ collectionId, token }) {
 
   function closeDrawer(side, event) {
     if (event.currentTarget.open) return;
+    if (side === "sources") setPreview(null);
     setDrawer((current) => current === side ? null : current);
     const opener = drawerTrigger.current;
     if (opener?.side === side) {
@@ -140,9 +149,21 @@ function ResearchWorkspace({ collectionId, token }) {
   }
 
   function selectSources(index, event) {
+    setPreview(null);
     setSourceIndex(index);
     if (desktop) setVisibility({ navigation: showNavigation, sources: true });
     else openDrawer("sources", event.currentTarget);
+  }
+
+  function openPdf(citation, trigger) {
+    pdfTrigger.current = trigger;
+    setPreview((current) => ({ citation, token, sessionId, navigation: (current?.navigation ?? 0) + 1 }));
+  }
+
+  function closePdf() {
+    setPreview(null);
+    pdfTrigger.current?.focus();
+    pdfTrigger.current = null;
   }
 
   function chooseFollowUp(question) {
@@ -178,6 +199,7 @@ function ResearchWorkspace({ collectionId, token }) {
 
   const navigationOpen = desktop ? showNavigation : drawer === "navigation";
   const sourcesOpen = desktop ? showSources : drawer === "sources";
+  const activePreview = sourcesOpen && preview && preview.token === token && preview.sessionId === sessionId ? preview : null;
   const chatTitle = sessions?.find((session) => session.id === sessionId)?.title
     || (sessionId ? "Untitled chat" : "New chat");
   const sourceReply = messages[sourceIndex];
@@ -224,9 +246,13 @@ function ResearchWorkspace({ collectionId, token }) {
             <IconButton id="research-sources-toggle" aria-expanded={sourcesOpen} aria-controls="research-sources"
               aria-haspopup={desktop ? undefined : "dialog"}
               label={desktop && sourcesOpen ? "Collapse sources" : "Open sources"}
-              onClick={(event) => desktop
-                ? setVisibility({ navigation: showNavigation, sources: !showSources })
-                : openDrawer("sources", event.currentTarget)}>
+              onClick={(event) => {
+                if (!desktop) openDrawer("sources", event.currentTarget);
+                else {
+                  if (showSources) setPreview(null);
+                  setVisibility({ navigation: showNavigation, sources: !showSources });
+                }
+              }}>
               <span className="sidebar-toggle-icon sidebar-toggle-icon--right" />
             </IconButton>
             <ThemeControl />
@@ -313,7 +339,11 @@ function ResearchWorkspace({ collectionId, token }) {
       )}
       <WorkspacePanel desktop={desktop} open={sourcesOpen} onClose={(event) => closeDrawer("sources", event)}
         id="research-sources" side="sources" title="Sources">
-        <ResearchSources key={sourceIndex} reply={sourceReply} replyNumber={sourceReplyNumber} />
+        {activePreview && <PdfViewer key={activePreview.citation.document_id}
+          token={token} documentId={activePreview.citation.document_id}
+          filename={activePreview.citation.document_name} page={activePreview.citation.page_number}
+          navigation={activePreview.navigation} onClose={closePdf} />}
+        <ResearchSources key={sourceIndex} reply={sourceReply} replyNumber={sourceReplyNumber} onOpenPdf={openPdf} />
       </WorkspacePanel>
       {chatDialog && (
         <CollectionDialog chatSession={chatDialog.session} rename={chatDialog.rename}

@@ -121,6 +121,41 @@ Prompts use fresh evidence for document claims. The service reads up to 30 earli
 
 The API commits deletion intent to PostgreSQL before acknowledging the request. Pending targets are hidden from active views and excluded by subsequent eligibility checks. A FastAPI lifespan worker discovers due requests at startup and polls for more. It uses a per-collection OS lock shared with uploads and ingestion, removes matching vectors and verified PDF files, and then finalizes the SQL changes. Failed work uses bounded backoff stored in PostgreSQL. Busy collection locks briefly defer work without counting as failures. The worker retries incomplete work after restart. Collection cleanup preserves the archive row and history. See [ADR 002](decisions/002-reliable-deletion-lifecycle.md).
 
+### Private PDF delivery and citation navigation
+
+`GET /documents/{document_id}/content` uses the same Bearer authentication as
+document metadata. The document UUID selects a resource. Ownership of its
+active collection authorizes access, and the document must be ready and free of
+deletion marks. Missing, foreign, deleted, and unavailable files return a
+generic 404. The API serves the original PDF with `application/pdf`, an inline
+content disposition, and `Cache-Control: private, no-store`. It sends the full
+file within the configured upload limit. Byte ranges are outside this contract.
+
+The route shares the collection artifact lock with cleanup. It rechecks the
+owner, collection, and document under database locks before opening the file.
+The storage service confines the recorded path to the expected user and
+collection directory. Linux opens components relative to directory descriptors
+with no-follow flags. Windows checks for reparse points and verifies the final
+path and file identity on the open handle before reading. Only an ordinary file
+with a single hard link may be served. The route releases the locks before
+network I/O and streams from that verified handle. New requests cannot begin
+after logical deletion. A previously authorized read can finish, and bytes
+already delivered to a browser cannot be recalled.
+
+New Q&A citation cards include `document_id` from the selected retrieval chunk's
+metadata. The live response and existing citation JSON use the same optional
+field, so legacy citations remain readable without migration or backfill. The
+UUID identifies the original file, and the one-based physical page comes from
+ingestion. Blank or scanned pages can advance the physical page number without
+contributing text. The text-bearing `page_count` is therefore unsuitable as a
+navigation bound. The viewer uses the trusted page recorded for the original
+upload. The content endpoint accepts a document UUID and serves the entire file.
+
+Use the same pattern for private images or other uploaded files. Authorize
+every read on the server, then confine and open a storage handle before turning
+the file into an HTTP response. Keep bearer tokens, filesystem paths, and
+mutable display labels out of resource URLs.
+
 ## Deployment
 
 Run one application process and one replica per embedded Chroma store on local persistent storage with working OS locks. The backend Dockerfile sets `--workers 1` explicitly, including when `WEB_CONCURRENCY` is set. Persist both Chroma and uploads across deployments and supply credentials through the runtime environment. The frontend can be built separately with Vite and configured through `VITE_API_BASE_URL` and backend CORS settings.
