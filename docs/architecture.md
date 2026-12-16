@@ -116,6 +116,45 @@ counter across the rewrite and answer. Calling generation independently for
 both could permit eight attempts and two 45-second provider windows at the
 current defaults.
 
+### Experimental corpus-aware query expansion
+
+Vocabulary mismatch can hide relevant evidence when a question uses an acronym
+and a passage uses its full form, or vice versa. Contextual rewriting resolves
+a reference inside the question. Expansion keeps that primary search and can
+add one search with a verified terminology substitution.
+
+With `QUERY_EXPANSION_ENABLED=true`, the hybrid BM25 build extracts explicit
+`Full Form (ABC)` and `ABC (Full Form)` definitions from chunks already loaded
+for indexing. Initials must match exactly. The sidecar shares the collection's
+in-memory BM25 cache and invalidation on ingestion and deletion. It skips the
+whole terminology snapshot above 2,048 chunks or 2 million characters rather
+than omit possible competing definitions. At query time it checks at most 64
+definition-source UUIDs against current SQL readiness and collection ownership
+scope. It checks eligibility again after the second search. Quoted spans,
+unmatched terms, multiple eligible substitutions and ambiguous definitions
+use the primary result.
+
+Vector and BM25 ranks still fuse independently within each search. Cross-query
+fusion uses `weight / (1 + rank)` with weights 1.0 for the primary and 0.75 for
+the expansion, plus at most one expansion-only result. Equal weights would let
+a noisy first expansion hit tie the primary's first hit. The selected weights
+give the primary precedence and allow a strong novel hit to compete lower in
+the ranking. Canonical chunk IDs deduplicate evidence. Fusion changes ordering
+only. The citation score keeps the native per-query RRF meaning and the
+existing score threshold. A duplicate retains its primary score.
+
+The final Q&A budget is still five by default. A degraded or unavailable
+optional search falls back to the primary result after rechecking eligibility.
+Primary infrastructure failures still propagate. Comparisons, recommendations,
+vector-only retrieval and CrossEncoder reranking use their existing paths.
+Events record counts, timing and fixed fallback categories. The flag defaults
+to false based on the synthetic pilot. With expansion disabled, the BM25 build
+checks the setting and stores an empty terminology field on the index. The
+terminology module still loads when BM25 is imported. The disabled build performs
+neither the extra text scan nor the terminology map allocation. These small
+structural costs were reviewed in code and remain unmeasured.
+[Evaluation](retrieval-evaluation.md#corpus-aware-query-expansion-pilot)
+
 ## Generation and history
 
 Q&A labels each score-filtered passage with a request-local ID such as `S1`.

@@ -428,6 +428,151 @@ def retrieve(
         return finish(final)
 
 
+
+def _fuse_queries(primary, expanded, top_k):
+    """Rank eligible chunks by weighted reciprocal rank, retaining native scores."""
+    scores = {}
+    passages = {}
+    primary_ids = set()
+    for results, weight, is_primary in ((primary, 1.0, True), (expanded, 0.75, False)):
+        seen = set()
+        for rank, (chunk, score) in enumerate(results, 1):
+            chunk_id = _chunk_id(chunk)
+            if chunk_id is None:
+                continue
+            document_id, separator, position = chunk_id.partition("_p")
+            chunk_id = f"{uuid.UUID(document_id)}{separator}{position}"
+            if chunk_id in seen:
+                continue
+            seen.add(chunk_id)
+            if is_primary:
+                primary_ids.add(chunk_id)
+            scores[chunk_id] = scores.get(chunk_id, 0.0) + weight / (1 + rank)
+            passages.setdefault(chunk_id, (chunk, score))
+
+    ranked = sorted(scores, key=lambda cid: (-scores[cid], cid not in primary_ids, cid))
+    final = []
+    novel = False
+    for cid in ranked:
+        if cid not in primary_ids:
+            if novel:
+                continue
+            novel = True
+        final.append(passages[cid])
+        if len(final) == top_k:
+            break
+    return final, len(passages)
+
+
+def _ready_names(db, collection_id, document_ids):
+    try:
+        return document_repository.get_ready_document_names(db, collection_id, document_ids)
+    except SQLAlchemyError:
+        with suppress(SQLAlchemyError):
+            db.rollback()
+        raise RetrievalUnavailable("postgres_eligibility") from None
+
+
+def _resolve_expansion(query, matches, ready):
+    resolved = []
+    for match in matches:
+        expanded, reason = match.resolve(query, ready)
+        if reason == "ambiguous_definition":
+            return None, reason
+        if expanded is not None:
+            resolved.append(expanded)
+    if len(resolved) == 1:
+        return resolved[0], None
+    if len(resolved) > 1:
+        return None, "multiple_terms"
+    return None, reason
+
+
+def retrieve_with_expansion(collection_id, query, db, top_k, *, report=None):
+    """Run the unchanged primary search, with one optional hybrid variant."""
+    from app.core.bm25_store import get_cached_index
+
+    started = time.perf_counter()
+    primary_reports = []
+    primary = retrieve(collection_id, query, db, top_k=top_k, report=primary_reports.append)
+    retrieval_ms = elapsed_ms(started)
+    expansion_ms = 0.0
+    queries = 1
+    before = after = len(primary)
+
+    def finish(results, reason=None, applied=False):
+        diagnostics = dict(
+            applied=applied, strategy="explicit_acronym", fallback=reason, queries=queries,
+            candidates_before=before, candidates_after=after,
+            expansion_ms=expansion_ms, retrieval_ms=retrieval_ms,
+        )
+        event("query_expansion", **diagnostics)
+        if report is not None:
+            report(diagnostics)
+        return results
+
+    if settings.RETRIEVAL_MODE != "hybrid":
+        return finish(primary, "unsupported_mode")
+    if primary_reports[0]["outcome"] not in ("ok", "empty"):
+        return finish(primary, "primary_degraded")
+
+    expansion_started = time.perf_counter()
+    index = get_cached_index(collection_id)
+    if index is None or index.terminology is None:
+        expansion_ms = elapsed_ms(expansion_started)
+        return finish(primary, "snapshot_unavailable")
+    matches, reason = index.terminology.match(query)
+    if not matches:
+        expansion_ms = elapsed_ms(expansion_started)
+        return finish(primary, reason)
+    source_ids = set().union(*(match.source_ids for match in matches))
+    try:
+        ready = _ready_names(db, collection_id, source_ids)
+    except RetrievalUnavailable:
+        expansion_ms = elapsed_ms(expansion_started)
+        return finish(primary, "terminology_eligibility_unavailable")
+    expanded, reason = _resolve_expansion(query, matches, ready)
+    expansion_ms = elapsed_ms(expansion_started)
+    if expanded is None:
+        return finish(primary, reason)
+    if get_cached_index(collection_id) is not index:
+        return finish(primary, "snapshot_invalidated")
+
+    optional_started = time.perf_counter()
+    optional_reports = []
+    queries += 1
+    try:
+        additional = retrieve(collection_id, expanded, db, top_k=top_k, report=optional_reports.append)
+        if optional_reports[0]["outcome"] not in ("ok", "empty"):
+            additional = None
+    except (RetrievalUnavailable, *_CHROMA_FAILURES):
+        additional = None
+    retrieval_ms += elapsed_ms(optional_started)
+
+    expansion_started = time.perf_counter()
+    candidates = primary + (additional or [])
+    before = len(candidates)
+    ready = _ready_names(db, collection_id, source_ids | {
+        _document_uuid(chunk.metadata["document_id"]) for chunk, _ in candidates
+    })
+    primary = [(chunk, score) for chunk, score in primary if _use_ready_document(chunk, ready)]
+    after = len(primary)
+    if additional is None:
+        expansion_ms += elapsed_ms(expansion_started)
+        return finish(primary, "expanded_search_unavailable", applied=True)
+    if get_cached_index(collection_id) is not index or _resolve_expansion(query, matches, ready)[0] != expanded:
+        expansion_ms += elapsed_ms(expansion_started)
+        return finish(primary, "definition_changed", applied=True)
+
+    additional = [(chunk, score) for chunk, score in additional if _use_ready_document(chunk, ready)]
+    if not additional:
+        expansion_ms += elapsed_ms(expansion_started)
+        return finish(primary, "no_expanded_candidates", applied=True)
+    fused, after = _fuse_queries(primary, additional, top_k)
+    expansion_ms += elapsed_ms(expansion_started)
+    return finish(fused, applied=True)
+
+
 def build_citations(retrieved: list[tuple[RetrievedChunk, float]]) -> list[dict]:
     """
     Turns retrieve()'s output into the internal citation shape:

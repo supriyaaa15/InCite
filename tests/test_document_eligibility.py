@@ -437,6 +437,46 @@ class TestDocumentEligibility(unittest.TestCase):
         self.assertEqual(user_messages.count(original), 1)
         self.assertNotIn(rewritten, user_messages)
 
+    def test_expansion_checks_real_eligibility_and_keeps_generation_on_original(self):
+        from app.core import bm25_store
+        from app.core.terminology import build_terminology
+
+        eligible = self.ready
+        ineligible = (self.foreign, self.deleted, self.processing, self.failed)
+        terms = build_terminology(
+            ["Variable Control Assembly (VCA)."] + ["Voltage Check Array (VCA)."] * len(ineligible),
+            [self.chunk_id(chunk) for chunk in (eligible, *ineligible)],
+            [chunk.metadata for chunk in (eligible, *ineligible)],
+        )
+        self.vector_candidates(*ineligible, eligible)
+        self.bm25_candidates(eligible)
+        provider = Mock()
+        provider.generate_structured.return_value = chat_service.AnswerWithReasoning(
+            answer="Synthetic answer", reasoning="", has_supported_answer=True, used_source_ids=["S1"],
+        )
+        original = "How does it work without a timer?"
+        session_id = self.save_history((MessageRole.user, "What is VCA?"))
+        snapshot = SimpleNamespace(terminology=terms)
+        with (
+            patch.object(settings, "RETRIEVAL_MODE", "hybrid"),
+            patch.object(settings, "QUERY_EXPANSION_ENABLED", True),
+            patch.object(bm25_store, "get_cached_index", return_value=snapshot),
+            patch.object(retrieval_service, "retrieve", wraps=retrieval_service.retrieve) as retrieve,
+            patch.object(chat_service, "get_llm", return_value=provider),
+        ):
+            result = chat_service.send_message(self.db, self.user_id, self.collection, original, session_id)
+
+        self.assertEqual([call.args[1] for call in retrieve.call_args_list], [
+            "How does VCA work without a timer?",
+            "How does variable control assembly work without a timer?",
+        ])
+        provider.generate_structured.assert_called_once()
+        provider.generate_text.assert_not_called()
+        self.assertIn(f"Question: {original}", provider.generate_structured.call_args.args[0])
+        self.assertEqual([item["document_id"] for item in result[3]], [eligible.metadata["document_id"]])
+        messages = chat_service.list_messages(self.db, self.user_id, session_id)
+        self.assertCountEqual([m.content for m in messages if m.role == MessageRole.user], ["What is VCA?", original])
+
     def test_rewriter_is_bypassed_for_foreign_sessions_and_other_intents(self):
         session = ChatSession(user_id=self.other_user_id, collection_id=self.collection, title="Other")
         self.db.add(session)

@@ -4,6 +4,8 @@
 
 ### Research library and chats
 
+- Added opt-in corpus-aware acronym expansion for hybrid Q&A. The synthetic pilot found no evidence coverage gain, so the default stays disabled.
+
 - Q&A retrieval resolves a narrow set of singular follow-ups from the latest explicit user topic, with literal-query fallback for ambiguous cases.
 
 - Added an authenticated PDF reader with direct physical-page navigation from new citation cards, adjustable zoom, fit width, full-screen reading and download. Older cards retain their excerpts.

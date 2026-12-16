@@ -1251,3 +1251,21 @@ without promoting it to evidence. Any later provider-based rewrite needs a
 single shared attempt budget and deadline with generation. The current helper
 allocates a fresh budget per call, which could double the default four attempts
 and 45-second provider deadline if called twice.
+
+## Corpus-aware terminology expansion
+
+BM25 already has the terminology source text in memory during index creation.
+We used that build boundary for a capped sidecar keyed by current collection,
+with canonical source UUIDs checked against SQL on each use. This avoids a new
+ingestion pipeline and per-request document scans. It adds work during
+enabled cache builds and requires conservative fallback for ambiguity or
+invalidated snapshots. Keep search aliases separate from evidence and carry
+definition provenance through any cache that depends on document lifecycle.
+
+All 180 focused tests passed with two existing Pydantic deprecation warnings.
+The paired pilot evaluated one added query with primary-weighted rank fusion.
+Document support stayed flat, and the second search added work. Expansion
+remains opt-in. This fixture already had perfect Recall@5 before expansion.
+It shows that the tested strategy did not help these cases, while leaving
+open whether harder vocabulary mismatches would benefit.
+[Pilot results](retrieval-evaluation.md#corpus-aware-query-expansion-pilot)

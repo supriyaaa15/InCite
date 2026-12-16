@@ -230,3 +230,52 @@ tests a few explicit topic forms and includes generic questions as competing
 passages. The comparison uses the production search path with disposable
 SQLite for eligibility. General retrieval improvement and answer quality remain
 unestablished.
+
+## Corpus-aware query expansion pilot
+
+The 12 synthetic cases and provisional AI-assisted judgments were frozen in
+fixture blob `e8f1c36e830b49d9d4292ac80fb3a8f636bf3e72`. Zero humans reviewed
+the judgments. Both arms use the committed contextual rewrite, the same
+pre-chunked corpus, offline MiniLM, hybrid retrieval and final Top-K 5.
+The evaluation uses disposable SQLite eligibility tables and a temporary
+Chroma collection. One warmup precedes the paired runs, and arm order
+alternates. The runner uses the same read-only snapshot and network-disabled
+setup as the contextual rewrite pilot. [Fixture](../scripts/query_expansion_pilot.json)
+[Runner](../scripts/evaluate_query_expansion.py)
+
+The expansion decision matched the frozen expectation for 11 of 12 cases.
+Here, a tie means both Recall@5 and first relevant rank stayed the same.
+
+- T1 expanded PCT to “polar coolant trap” and tied at rank 1.
+- T2 expanded “pressure bypass valve” to PBV and tied at rank 2.
+- S1 and S2 each kept the primary query and tied at rank 1.
+- A1 and A2 rejected ambiguous LTM definitions. A1 was unscored and A2 tied at rank 3.
+- C1 resolved “it” to RCG and then expanded RCG to “rate control gate.” It tied at rank 2.
+- C2 expected a PBV expansion. The existing contextual rule left “What does it do before commissioning?” literal, so expansion found no term. It tied at rank 1.
+- M1 expanded PCT and retained both evidence groups, tying at rank 1.
+- M2 kept the primary query because it contained two expandable terms. It retained both evidence groups and tied at rank 3.
+- U1 expanded PCT and kept “exact price without tax.” U2 kept its quoted LTM literal. Both were unscored.
+
+There were zero wins, nine ties and zero losses among nine judged cases. Three
+cases were unscored. Recall@5
+was 1.00 and MRR@5 was 0.741 in both arms. Essential evidence coverage was
+11 of 11 for each. No semantic drift was observed in the five emitted
+substitutions. The seven queries without expansions returned identical ranks
+in both arms within each run. The reproduced run reported the same decisions
+and evidence metrics. C2's exact ranks varied between processes in both arms,
+consistent with tie ordering in the existing rank fusion.
+
+The baseline ran 12 searches and the expansion arm ran 17. Across the five
+expanded cases, canonical deduplication reduced 50 candidate occurrences to
+36 unique candidates before the final cutoff. Both arms made zero provider
+calls. In the final run, median retrieval time across the suite was 39.52 ms
+for the baseline and 64.93 ms for the expansion arm. Median end-to-end
+expansion-arm time was 67.94 ms, including median expansion and eligibility
+work of 1.92 ms. Across the five expanded cases, median total time rose
+from 36.69 ms to 85.32 ms. These single-pass local samples describe the extra
+work, with no production latency claim.
+
+The pilot was too easy to show a recall gain. It also used a small synthetic
+corpus and initial judgments rather than independent human review. It does
+not establish answer quality or broader retrieval utility. Expansion remains
+disabled by default.

@@ -53,8 +53,9 @@ def compare(db, collection_id, cases, chunk_ids):
         }), flush=True)
 
 
-def main():
-    fixture = json.loads(Path(__file__).with_name("query_rewriting_pilot.json").read_text(encoding="utf-8"))
+def main(fixture_path=None, compare_cases=compare):
+    fixture_path = fixture_path or Path(__file__).with_name("query_rewriting_pilot.json")
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
     if not settings.EMBEDDING_OFFLINE:
         raise SystemExit("Set EMBEDDING_OFFLINE=true and point at the verified local snapshot.")
     settings.RETRIEVAL_MODE = "hybrid"
@@ -81,7 +82,7 @@ def main():
             get_collection_store(str(collection_id)).add(
                 ids=list(ids.values()), documents=list(texts.values()), embeddings=embeddings, metadatas=metadata,
             )
-            compare(db, collection_id, fixture["cases"], ids)
+            compare_cases(db, collection_id, fixture["cases"], ids)
         get_chroma_client.cache_clear()
         engine.dispose()
 

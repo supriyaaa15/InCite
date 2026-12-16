@@ -457,7 +457,10 @@ def send_message(
               elapsed_ms=round((time.perf_counter() - rewrite_start) * 1000, 3))
 
     retrieval_start = time.time()
-    retrieved = retrieval_service.retrieve(collection_id, retrieval_query, db, top_k=retrieval_top_k)
+    search = retrieval_service.retrieve
+    if settings.QUERY_EXPANSION_ENABLED and intent == IntentType.QUESTION and settings.RETRIEVAL_MODE == "hybrid":
+        search = retrieval_service.retrieve_with_expansion
+    retrieved = search(collection_id, retrieval_query, db, top_k=retrieval_top_k)
     retrieval_time_ms = int((time.time() - retrieval_start) * 1000)
 
     # Full chunk_text kept internal — only used to build LLM prompts.

@@ -1,0 +1,172 @@
+{
+  "corpus": {
+    "glossary": "A Polar Coolant Trap (PCT) is an accessory in the refrigerated well. The installation roster uses this abbreviation.",
+    "pct": "The polar coolant trap drains through the lower brass outlet. Before cleaning, unplug the unit and open the outlet over a container.",
+    "pressure_glossary": "Pressure Bypass Valve (PBV) is the roster label for the relief component.",
+    "pbv": "Set PBV to 60 kPa before the first commissioning cycle. Recheck the seal afterward.",
+    "seal": "Replace the blue seal after every six tests. The packing tray includes four spare seals.",
+    "case": "A Load Test Meter (LTM) is an instrument listed in the setup catalogue.",
+    "ltest": "The load test meter samples current twice per minute and saves each reading.",
+    "laser": "A Laser Tracking Module (LTM) is a position sensor for the guide rail.",
+    "ltrack": "The laser tracking module should be recalibrated after the guide rail is moved.",
+    "flow": "A Rate Control Gate (RCG) diverts excess flow back into the reservoir.",
+    "gate": "The rate control gate opens when the downstream pressure drops below 10 kPa.",
+    "ordinary": "The copper flange is inspected every 30 days. Tighten the bolts in a diagonal sequence.",
+    "roster": "On the PCT roster, use the installation date field and leave the service date empty.",
+    "purchase": "Order a PCT from the equipment catalogue using the order number in the tender.",
+    "archive": "The PCT log is stored in the maintenance binder. File the log after each shift.",
+    "audit": "The lead records a PCT audit in the monthly summary. Retain the summary for one year.",
+    "ledger": "The PCT inventory checklist includes the location and assigned technician.",
+    "calendar": "The PCT service schedule can be reviewed in the calendar. Update meeting invitations separately.",
+    "rule": "Label the drain hose with a green tag. The hose should point away from the floor grille.",
+    "door": "Adjust the panel latch with a hex key. Close the panel before starting the fan.",
+    "dials": "The gauge dial shows pressure in kPa. A red mark denotes the upper operating limit.",
+    "alarm": "The alarm sounds when the reservoir exceeds the upper fill line.",
+    "fluid": "The reservoir should be filled with distilled water to the middle line.",
+    "terminal": "The pressure regulator returns to its home position after shutdown."
+  },
+  "cases": [
+    {
+      "id": "T1",
+      "category": "terminology",
+      "history": [],
+      "question": "Which outlet does PCT drain through?",
+      "expansion": "Which outlet does polar coolant trap drain through?",
+      "essential": [
+        [
+          "pct"
+        ]
+      ]
+    },
+    {
+      "id": "T2",
+      "category": "terminology",
+      "history": [],
+      "question": "What setpoint should the pressure bypass valve use before commissioning?",
+      "expansion": "What setpoint should the PBV use before commissioning?",
+      "essential": [
+        [
+          "pbv"
+        ]
+      ]
+    },
+    {
+      "id": "S1",
+      "category": "ordinary",
+      "history": [],
+      "question": "How often is the copper flange inspected?",
+      "expansion": null,
+      "essential": [
+        [
+          "ordinary"
+        ]
+      ]
+    },
+    {
+      "id": "S2",
+      "category": "ordinary",
+      "history": [],
+      "question": "When should I replace the blue seal?",
+      "expansion": null,
+      "essential": [
+        [
+          "seal"
+        ]
+      ]
+    },
+    {
+      "id": "A1",
+      "category": "ambiguous",
+      "history": [],
+      "question": "Where is LTM used?",
+      "expansion": null,
+      "essential": []
+    },
+    {
+      "id": "A2",
+      "category": "ambiguous",
+      "history": [],
+      "question": "How should LTM be recalibrated?",
+      "expansion": null,
+      "essential": [
+        [
+          "ltrack"
+        ]
+      ]
+    },
+    {
+      "id": "C1",
+      "category": "contextual",
+      "history": [
+        "What is RCG?"
+      ],
+      "question": "How does it work under 10 kPa?",
+      "expansion": "How does rate control gate work under 10 kPa?",
+      "essential": [
+        [
+          "gate"
+        ]
+      ]
+    },
+    {
+      "id": "C2",
+      "category": "contextual",
+      "history": [
+        "What is PBV?"
+      ],
+      "question": "What does it do before commissioning?",
+      "expansion": "What does pressure bypass valve do before commissioning?",
+      "essential": [
+        [
+          "pbv"
+        ]
+      ]
+    },
+    {
+      "id": "M1",
+      "category": "multi-part",
+      "history": [],
+      "question": "Which outlet does PCT drain through and how often is the copper flange inspected?",
+      "expansion": "Which outlet does polar coolant trap drain through and how often is the copper flange inspected?",
+      "essential": [
+        [
+          "pct"
+        ],
+        [
+          "ordinary"
+        ]
+      ]
+    },
+    {
+      "id": "M2",
+      "category": "multi-part",
+      "history": [],
+      "question": "What is the PBV setpoint and when does the RCG open?",
+      "expansion": null,
+      "essential": [
+        [
+          "pbv"
+        ],
+        [
+          "gate"
+        ]
+      ]
+    },
+    {
+      "id": "U1",
+      "category": "unsupported",
+      "history": [],
+      "question": "What is the PCT exact price without tax?",
+      "expansion": "What is the polar coolant trap exact price without tax?",
+      "essential": []
+    },
+    {
+      "id": "U2",
+      "category": "unsupported",
+      "history": [],
+      "question": "What is the serial number of \"LTM\"?",
+      "expansion": null,
+      "essential": []
+    }
+  ]
+}

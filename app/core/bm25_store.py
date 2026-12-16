@@ -37,7 +37,9 @@ from typing import Optional
 from rank_bm25 import BM25Okapi
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.observability import event
+from app.core.terminology import Terminology, build_terminology
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,7 @@ class _BM25Index:
     corpus: list[str]           # raw chunk texts, parallel to the two lists below
     chroma_ids: list[str]       # Chroma document IDs, one per chunk
     doc_meta: list[dict]        # {document_id, document_name, page_number, chunk_index}
+    terminology: Terminology | None = None
     built_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -98,6 +101,11 @@ def invalidate(collection_id: str | uuid.UUID) -> None:
             key,
             dropped.built_at.isoformat(),
         )
+
+
+def get_cached_index(collection_id: uuid.UUID) -> _BM25Index | None:
+    with _cache_lock:
+        return _cache.get(str(collection_id))
 
 
 def get_index(
@@ -264,4 +272,5 @@ def _build_index(
         corpus=corpus,
         chroma_ids=chroma_ids,
         doc_meta=doc_meta,
+        terminology=build_terminology(corpus, chroma_ids, doc_meta) if settings.QUERY_EXPANSION_ENABLED else None,
     )
