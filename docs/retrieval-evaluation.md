@@ -162,3 +162,71 @@ same-corpus holdout, incomplete labels, and local timing limit how far
 this recommendation generalizes. The benchmark does not establish
 improvements in generated answer quality. Raw timings, ranks, and
 judgment data remain private outside Git.
+
+## Deterministic contextual rewrite pilot
+
+The 12 synthetic cases and initial relevance judgments were frozen before any
+ranked comparison. The fixture includes two cases each for self-contained
+questions, contextual follow-ups, terminology, ambiguity, multi-part requests
+and unsupported questions. The fixture Git blob is
+`211ec30b238491a0e73322469d10350dd8846c7c`. The labels are provisional and
+AI-assisted. No human reviewer has adjudicated this pilot.
+[Fixture](../scripts/query_rewriting_pilot.json)
+
+Each short synthetic document is a single pre-chunked passage. The runner
+creates an in-memory SQL eligibility database and a temporary Chroma index.
+Both arms use the same pinned offline MiniLM embeddings, BM25, RRF and hybrid
+Top-K 5. It warms model and index once, alternates query order and records one
+timing sample per arm and case. It reuses the checked retrieval and binary
+metrics from the historical benchmark without rerunning that benchmark.
+[Runner](../scripts/evaluate_query_rewriting.py)
+
+Run the runner in a disposable process with the verified model directory
+mounted read-only, `EMBEDDING_OFFLINE=true`, networking disabled and synthetic
+values for required settings. Place the app and scripts directory on the
+import path. The runner emits one JSON record per case containing the original,
+expected and actual query, ranks, calls, timings and coverage. The synthetic
+fixture is suitable for sharing. Keep private evaluation text out of
+operational diagnostics.
+
+Recall@5 and MRR@5 cover cases with judged evidence. Essential evidence
+coverage counts whether each frozen evidence group has at least one passage
+in the top five. Ambiguous and unsupported cases have no scored evidence
+set. The presence of passages for those cases cannot establish answerability.
+
+### Paired results
+
+All 12 actual queries matched their frozen expectations. Three were rewritten,
+and all nine literal queries returned identical ranked chunk IDs in both arms.
+There were two wins, six ties and zero losses among the eight judged cases.
+The four ambiguous or unsupported cases were unscored.
+Macro Recall@5 and MRR@5 both rose from 0.75 to 1.00. Essential evidence
+coverage rose from 7 of 9 groups to 9 of 9. Both judged follow-ups moved from a
+miss to rank one. No query drift was observed on the frozen cases.
+
+- S1 “What does a check valve prevent?” stayed literal, with first hit rank 1 in both arms.
+- S2 “At what temperature should unopened sealant be stored?” stayed literal, with rank 1 in both arms.
+- C1 “How does it work?” became “How does a peristaltic pump work?” and moved from a miss to rank 1.
+- C2 “What does it do?” became “What does the 3-2-1 backup rule do?” and moved from a miss to rank 1.
+- T1 “What does HVAC do?” stayed literal, with rank 1 in both arms.
+- T2 “What does a PTO transfer?” stayed literal, with rank 1 in both arms.
+- A1 “How does it work?” and A2 “What does it do?” stayed literal given competing topics. Both were unscored.
+- M1 “What does a photovoltaic cell produce, and what does the inverter do with it?” stayed literal and covered its evidence group in both arms.
+- M2 “What prevents reverse flow, and how should unopened sealant be stored?” stayed literal and covered both groups in both arms.
+- U1 “What is the serial number of the equipment in warehouse seven?” stayed literal and unscored.
+- U2 “How does it work without gravity on Mars?” became “How does a peristaltic pump work without gravity on Mars?” The retrieved ranking changed and the answerability criterion remained unscored.
+
+Each arm made 12 retrieval invocations for 12 cases, with zero provider calls.
+A verification run reproduced the queries, ranks and evidence metrics. Timings
+below come from the first complete run.
+Median retrieval was 45.136 ms for the original queries and 44.675 ms for the
+context-aware arm. Median rewriting time was 0.012 ms and the maximum was
+0.336 ms. The two judged contextual pairs took 27.199 and 28.601 ms before
+rewriting and 68.075 and 75.948 ms after rewriting. A single timed pass on a
+small corpus cannot establish a latency trend.
+
+The two wins support proceeding with the narrow checkpoint. This corpus
+tests a few explicit topic forms and includes generic questions as competing
+passages. The comparison uses the production search path with disposable
+SQLite for eligibility. General retrieval improvement and answer quality remain
+unestablished.

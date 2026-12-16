@@ -16,6 +16,7 @@ from app.models.document import DocumentStatus
 from app.repositories import chat_repository, document_repository, query_log_repository
 from app.services import collection_service, comparison_service, retrieval_service
 from app.services.conversational_intent import conversational_reply
+from app.services.query_processing import rewrite_for_retrieval
 from app.services.follow_up_questions import questions_already_in_answer, separate_follow_up_section, unique_questions
 
 
@@ -446,8 +447,17 @@ def send_message(
     # capping (comparison_service._cap_per_document) redistributes coverage.
     retrieval_top_k = settings.TOP_K if intent == IntentType.QUESTION else 30
 
+    retrieval_query = message_text
+    if intent == IntentType.QUESTION and recent_user_messages:
+        rewrite_start = time.perf_counter()
+        retrieval_query = rewrite_for_retrieval(message_text, recent_user_messages)
+        applied = retrieval_query != message_text
+        event("query_rewrite", applied=applied, rule="explicit_definition" if applied else None,
+              fallback=None if applied else "no_safe_rewrite",
+              elapsed_ms=round((time.perf_counter() - rewrite_start) * 1000, 3))
+
     retrieval_start = time.time()
-    retrieved = retrieval_service.retrieve(collection_id, message_text, db, top_k=retrieval_top_k)
+    retrieved = retrieval_service.retrieve(collection_id, retrieval_query, db, top_k=retrieval_top_k)
     retrieval_time_ms = int((time.time() - retrieval_start) * 1000)
 
     # Full chunk_text kept internal — only used to build LLM prompts.

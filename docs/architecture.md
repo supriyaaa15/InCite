@@ -94,6 +94,28 @@ Hybrid is the default. See [ADR 007](decisions/007-hybrid-retrieval-default.md) 
 
 Hybrid modes search independent vector and BM25 pools. PostgreSQL checks candidate document IDs in a batch, excludes pending or unavailable documents, and supplies the filenames used in responses and prompts. Hybrid retrieval verifies hydrated chunk IDs and fuses candidates using their original ranks. Optional `hybrid_rerank` applies a CrossEncoder to eligible candidates and falls back to RRF order on reranker failure. A failed SQL eligibility check yields no evidence. See [ADR 001](decisions/001-postgresql-document-eligibility.md), [ADR 004](decisions/004-native-chroma-vector-retrieval.md), and [ADR 006](decisions/006-remove-langchain-core.md).
 
+### Context-aware Q&A retrieval
+
+After collection and session authorization, conversational bypass and intent
+classification, Q&A can resolve familiar singular follow-ups such as “How does
+it work?” using the latest substantive user turn. The parser accepts a narrow
+explicit definition form, copies the topic exactly and keeps constraints in
+the follow-up. It uses bounded input and falls back to the literal question if
+the topic is unclear or the user has moved on.
+
+The search receives one string and returns up to five passages under the
+default configuration. The original question still drives generation, saved
+history and citation excerpts. Historical assistant text stays out of the
+processor, and user history supplies search hints. Only fresh, eligible
+retrieval results can supply citation evidence. The query rewrite event records
+a decision, rule or fallback category and timing.
+
+The current provider budget is scoped to a single invocation of generation.
+A future model-based rewrite would need a shared request deadline and attempt
+counter across the rewrite and answer. Calling generation independently for
+both could permit eight attempts and two 45-second provider windows at the
+current defaults.
+
 ## Generation and history
 
 Q&A labels each score-filtered passage with a request-local ID such as `S1`.

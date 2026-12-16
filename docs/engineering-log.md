@@ -1226,3 +1226,28 @@ Pin the parser and worker together, limit page rendering separately from file
 transfer, and verify real page pixels against a fixture with blank pages and
 distinct page markers. Test the reading layout and keyboard controls where
 users actually open documents. Manual acceptance of the replacement is pending.
+
+## Deterministic contextual query rewriting
+
+Generation had access to recent user turns while retrieval received the literal
+follow-up. Q&A now resolves a narrow “How does it work?” or “What does it do?”
+reference using a bounded explicit definition in the most recent substantive
+user turn. It replaces the pronoun only and keeps the original search string
+when the form, topic or length is outside the rules. The rewrite feeds the
+existing single retrieval call. The original question still drives the answer,
+storage and excerpt selection. Ownership, collection eligibility and citation
+attribution stay within their established paths.
+
+A frozen synthetic hybrid comparison moved two judged contextual cases from
+misses to rank one. It observed no judged losses or unexpected rewrites.
+All 126 focused tests passed, with two existing Pydantic deprecation warnings.
+The results support this narrow checkpoint and leave broader retrieval quality
+open. [Pilot methodology and per-case results](retrieval-evaluation.md#deterministic-contextual-rewrite-pilot)
+
+For future RAG changes, keep the user question, search expression and evidence
+distinct. Test the pipeline seam with a paired corpus and independent labels
+before broadening a rewrite rule. Keep context useful for reference resolution
+without promoting it to evidence. Any later provider-based rewrite needs a
+single shared attempt budget and deadline with generation. The current helper
+allocates a fresh budget per call, which could double the default four attempts
+and 45-second provider deadline if called twice.

@@ -4,6 +4,8 @@
 
 ### Research library and chats
 
+- Q&A retrieval resolves a narrow set of singular follow-ups from the latest explicit user topic, with literal-query fallback for ambiguous cases.
+
 - Added an authenticated PDF reader with direct physical-page navigation from new citation cards, adjustable zoom, fit width, full-screen reading and download. Older cards retain their excerpts.
 - Added persistent collection and chat renaming to their action menus. Changes appear in the library, sidebar, and workspace while keeping document storage and conversation history tied to the same IDs.
 

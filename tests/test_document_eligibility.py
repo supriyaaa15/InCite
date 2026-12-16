@@ -400,6 +400,56 @@ class TestDocumentEligibility(unittest.TestCase):
         display_history = chat_service.list_messages(self.db, self.user_id, session_id)
         self.assertEqual([message.content for message in display_history], [*user_questions, prior_answer, *social])
 
+    def test_contextual_rewrite_changes_only_one_retrieval_and_preserves_eligibility(self):
+        original = "How does it work?"
+        rewritten = "How does a ratchet work?"
+        session_id = self.save_history(
+            (MessageRole.user, "What is a ratchet?"),
+            (MessageRole.assistant, "What is a spring?"),
+            (MessageRole.user, "Thanks!"),
+        )
+        self.vector_candidates(self.deleted, self.processing, self.foreign, self.ready)
+        provider = Mock()
+        provider.generate_structured.return_value = chat_service.AnswerWithReasoning(
+            answer="An answer", reasoning="", has_supported_answer=True,
+            follow_up_questions=[original], used_source_ids=["S1"],
+        )
+        with (
+            patch.object(settings, "RETRIEVAL_MODE", "vector"),
+            patch.object(retrieval_service, "retrieve", wraps=retrieval_service.retrieve) as search,
+            patch.object(chat_service, "get_llm", return_value=provider),
+            patch.object(retrieval_service, "to_public", wraps=retrieval_service.to_public) as excerpts,
+        ):
+            result = chat_service.send_message(self.db, self.user_id, self.collection, original, session_id)
+
+        search.assert_called_once_with(self.collection, rewritten, self.db, top_k=settings.TOP_K)
+        provider.generate_structured.assert_called_once()
+        provider.generate_text.assert_not_called()
+        prompt = provider.generate_structured.call_args.args[0]
+        self.assertIn(f"Question: {original}", prompt)
+        self.assertNotIn(rewritten, prompt)
+        self.assertNotIn("What is a spring?", prompt)
+        self.assertEqual([c["document_id"] for c in result[3]], [self.ready.metadata["document_id"]])
+        self.assertEqual(result[5], [])
+        self.assertEqual(excerpts.call_args.args[1], original)
+        saved = chat_service.list_messages(self.db, self.user_id, session_id)
+        user_messages = [message.content for message in saved if message.role == MessageRole.user]
+        self.assertEqual(user_messages.count(original), 1)
+        self.assertNotIn(rewritten, user_messages)
+
+    def test_rewriter_is_bypassed_for_foreign_sessions_and_other_intents(self):
+        session = ChatSession(user_id=self.other_user_id, collection_id=self.collection, title="Other")
+        self.db.add(session)
+        self.db.commit()
+        history = self.save_history((MessageRole.user, "What is a ratchet?"))
+        self.vector_candidates()
+        with patch.object(chat_service, "rewrite_for_retrieval", side_effect=AssertionError("rewriter called")):
+            with self.assertRaises(chat_service.ChatSessionNotFoundError):
+                self.chat("How does it work?", session_id=session.id)
+            self.chat("Hello!", session_id=history)
+            self.chat("Compare the documents", session_id=history)
+            self.chat("Which document should I read?", session_id=history)
+
     def test_followup_reads_at_most_thirty_prior_user_messages(self):
         outside_window = "Out of window research request"
         session_id = self.save_history(

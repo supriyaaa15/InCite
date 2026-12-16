@@ -1,0 +1,173 @@
+{
+  "corpus": {
+    "pump": "A peristaltic pump drives liquid by squeezing a flexible tube in sequence. Rotating rollers trap a small volume and push it along the tube. The liquid touches only the tubing.",
+    "backup": "The 3-2-1 backup rule calls for three copies of data, stored on two different types of media, with one copy kept off-site.",
+    "hvac": "Heating, ventilation, and air conditioning (HVAC) supplies fresh outdoor air and controls indoor temperature. An air filter removes airborne particles.",
+    "pto": "In this workshop manual PTO stands for power take-off. The shaft transfers rotational power from a tractor to an attachment.",
+    "gasket": "A gasket seals a joint between matched flanges. Compression fills small gaps to stop a fluid leak.",
+    "solar": "Photovoltaic cells convert sunlight into direct current. An inverter converts direct current into alternating current.",
+    "freeze": "Store unopened sealant between 5 and 25 degrees Celsius. Freezing can damage the emulsion.",
+    "fire": "A smoke detector warns occupants by sounding an alarm. The extinguisher label identifies what types of fire it can be used on.",
+    "valve": "A check valve lets fluid move in one direction only. Back pressure closes the valve seat and prevents reverse flow.",
+    "rotor": "A centrifugal pump spins an impeller to accelerate liquid. A volute converts velocity into pressure.",
+    "insulation": "Insulation slows heat transfer through exterior walls. Ventilation exchanges indoor air with outdoor air.",
+    "inspect": "Inspect the power take-off shaft guard before each shift. Disconnect power before servicing the attachment.",
+    "night": "The backup service runs overnight. A failed run appears in the system status log.",
+    "restore": "A restore drill copies a backup into a separate environment and confirms that the recovered files can be opened.",
+    "humidity": "A hygrometer measures relative humidity. It can show how humidity changes after the room is ventilated.",
+    "how": "How does it work? The clock counts regular pulses from a quartz crystal to measure elapsed time.",
+    "work": "How does it work? The automatic door opens when a motion sensor detects an approaching person.",
+    "mechanism": "How does it work? A ratchet advances in one direction while a pawl blocks reverse motion.",
+    "quote": "How does it work? A barcode reader detects contrasting marks and decodes the pattern.",
+    "motion": "How does it work? A check-in kiosk matches a reservation number to an existing booking.",
+    "other": "To test a link, plug both ends into a cable tester and record the diagnostic result."
+  },
+  "cases": [
+    {
+      "id": "S1",
+      "category": "self-contained",
+      "history": [
+        "Define the 3-2-1 backup rule"
+      ],
+      "question": "What does a check valve prevent?",
+      "expected": null,
+      "essential": [
+        [
+          "valve"
+        ]
+      ]
+    },
+    {
+      "id": "S2",
+      "category": "self-contained",
+      "history": [
+        "What is a check valve?"
+      ],
+      "question": "At what temperature should unopened sealant be stored?",
+      "expected": null,
+      "essential": [
+        [
+          "freeze"
+        ]
+      ]
+    },
+    {
+      "id": "C1",
+      "category": "contextual",
+      "history": [
+        "What is a peristaltic pump?"
+      ],
+      "question": "How does it work?",
+      "expected": "How does a peristaltic pump work?",
+      "essential": [
+        [
+          "pump"
+        ]
+      ]
+    },
+    {
+      "id": "C2",
+      "category": "contextual",
+      "history": [
+        "What is the 3-2-1 backup rule?"
+      ],
+      "question": "What does it do?",
+      "expected": "What does the 3-2-1 backup rule do?",
+      "essential": [
+        [
+          "backup"
+        ]
+      ]
+    },
+    {
+      "id": "T1",
+      "category": "terminology",
+      "history": [],
+      "question": "What does HVAC do?",
+      "expected": null,
+      "essential": [
+        [
+          "hvac"
+        ]
+      ]
+    },
+    {
+      "id": "T2",
+      "category": "terminology",
+      "history": [],
+      "question": "What does a PTO transfer?",
+      "expected": null,
+      "essential": [
+        [
+          "pto"
+        ]
+      ]
+    },
+    {
+      "id": "A1",
+      "category": "ambiguous",
+      "history": [
+        "What is a gasket and a check valve?"
+      ],
+      "question": "How does it work?",
+      "expected": null,
+      "essential": []
+    },
+    {
+      "id": "A2",
+      "category": "ambiguous",
+      "history": [
+        "What is a peristaltic pump?",
+        "Compare a centrifugal pump with a check valve"
+      ],
+      "question": "What does it do?",
+      "expected": null,
+      "essential": []
+    },
+    {
+      "id": "M1",
+      "category": "multi-part",
+      "history": [],
+      "question": "What does a photovoltaic cell produce, and what does the inverter do with it?",
+      "expected": null,
+      "essential": [
+        [
+          "solar"
+        ]
+      ]
+    },
+    {
+      "id": "M2",
+      "category": "multi-part",
+      "history": [],
+      "question": "What prevents reverse flow, and how should unopened sealant be stored?",
+      "expected": null,
+      "essential": [
+        [
+          "valve"
+        ],
+        [
+          "freeze"
+        ]
+      ]
+    },
+    {
+      "id": "U1",
+      "category": "unsupported",
+      "history": [],
+      "question": "What is the serial number of the equipment in warehouse seven?",
+      "expected": null,
+      "essential": []
+    },
+    {
+      "id": "U2",
+      "category": "unsupported",
+      "history": [
+        "What is a peristaltic pump?"
+      ],
+      "question": "How does it work without gravity on Mars?",
+      "expected": "How does a peristaltic pump work without gravity on Mars?",
+      "essential": []
+    }
+  ]
+}
