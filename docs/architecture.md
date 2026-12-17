@@ -178,9 +178,12 @@ It loads the saved answer and resolves the full original evidence in PostgreSQL,
 closes that session, then asks one configured judge model for a JSON Schema
 assessment. The saved answer and passages are untrusted data. The prompt tells
 the judge to ignore their instructions and provides no executable tools.
-Each nonblank Markdown line has a stable ID and half-open Unicode code-point
-offsets. The judge accounts for each line and may cite several exact answer
-spans per claim. The backend derives claim text and counts from validated fields.
+Each nonblank Markdown line has a stable ID. The judge returns verbatim quotes
+with those IDs and identifies wholly non-factual segments. Python resolves
+unique quotes to half-open Unicode offsets, derives claim IDs, segment
+accounting and counts, and rejects conflicting accounting or invalid references.
+The verifier remains disabled by default and uses one configurable GPT-OSS
+model, with GPT-OSS 120B selected for the candidate.
 
 The assessor checks the original evidence and exact saved answer again in a new
 transaction before returning claims. Evidence that changed or became ineligible

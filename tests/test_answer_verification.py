@@ -35,18 +35,18 @@ def valid():
     second = segments[1]
     start = ANSWER.index("Never")
     middle = ANSWER.index("Use")
-    span = lambda segment, a, b: dict(segment_id=segment.segment_id, start=a, end=b, text=ANSWER[a:b])
+    span = lambda segment, a, b: dict(segment_id=segment.segment_id, text=ANSWER[a:b])
     return {
-        "segments": [dict(segment_id=s.segment_id, disposition="assessed") for s in segments],
+        "non_factual_segment_ids": [],
         "claims": [
-            dict(claim_id=f"C{i}", spans=[entry], label=label, supporting_source_ids=support,
-                 contradicting_source_ids=oppose, explanation="Synthetic assessment")
-            for i, (entry, label, support, oppose) in enumerate([
+            dict(quotes=[entry], label=label, supporting_source_ids=support,
+                 contradicting_source_ids=oppose)
+            for entry, label, support, oppose in [
                 (span(segments[0], segments[0].start, segments[0].end), "insufficient_evidence", [], []),
                 (span(second, start, start + len("Never exceed 12 V")), "supported", ["S1", "S2"], []),
                 (span(second, middle, middle + len("Use 2 A")), "contradicted", ["S1"], ["S2"]),
                 (span(segments[2], segments[2].start, segments[2].end), "partially_supported", ["S1"], []),
-            ], 1)
+            ]
         ],
     }
 
@@ -104,18 +104,20 @@ def test_assessment_is_ephemeral_and_preserves_original(saved):
     provider.verify_once.assert_called_once()
     prompt = provider.verify_once.call_args.args[0]
     assert "untrusted data" in prompt and "PRIVATE_FIXTURE_2" in prompt
-    judge.get_llm.assert_called_once_with("openai/gpt-oss-20b")
+    judge.get_llm.assert_called_once_with(judge.settings.VERIFICATION_MODEL)
+    span = result.claims[1].spans[0]
+    assert (span.start, span.end) == (ANSWER.index("Never"), ANSWER.index("Never") + len(span.text))
     assert logs.call_args.kwargs["revalidation"] == "passed"
     assert logs.call_args.kwargs["prompt_tokens"] == 70
-    assert not any(text in str(logs.call_args) for text in ("PRIVATE_FIXTURE", "Never exceed", "Synthetic assessment"))
+    assert not any(text in str(logs.call_args) for text in ("PRIVATE_FIXTURE", "Never exceed"))
     with sessions() as db:
         row = db.get(Message, ids[-1])
         assert row.content == ANSWER and row.citations == []
 
 
 @pytest.mark.parametrize(("change", "reason"), [
-    ("missing", "segment_accounting"), ("fake_segment", "segment_accounting"), ("fake_span", "answer_span"),
-    ("offset", "answer_span"), ("duplicate", "claim_identity"), ("bad_source", "source_identity"),
+    ("duplicate_segment", "segment_accounting"), ("fake_segment", "answer_span"), ("fake_span", "answer_span"),
+    ("offset", "structured_schema"), ("duplicate", "claim_identity"), ("bad_source", "source_identity"),
     ("unsupported_refs", "label_evidence"), ("no_contradiction", "label_evidence"),
     ("claim_limit", "structured_schema"), ("counts", "structured_schema"),
     ("invalid_label", "structured_schema"), ("disposition", "claim_accounting"),
@@ -124,16 +126,16 @@ def test_rejects_contract_violations(saved, change, reason):
     ids, provider, logs, *_ = saved
     data = valid()
     first, second, third, _ = data["claims"]
-    if change == "missing":
-        data["segments"].pop()
+    if change == "duplicate_segment":
+        data["non_factual_segment_ids"] = ["A1", "A1"]
     elif change == "fake_segment":
-        data["segments"][0]["segment_id"] = "A99"
+        second["quotes"][0]["segment_id"] = "A99"
     elif change == "fake_span":
-        second["spans"][0]["text"] = "invented"
+        second["quotes"][0]["text"] = "invented"
     elif change == "offset":
-        second["spans"][0]["start"] = -1
+        second["quotes"][0]["start"] = -1
     elif change == "duplicate":
-        second["claim_id"] = first["claim_id"]
+        second["quotes"] = first["quotes"]
     elif change == "bad_source":
         second["supporting_source_ids"] = ["S99"]
     elif change == "unsupported_refs":
@@ -147,7 +149,7 @@ def test_rejects_contract_violations(saved, change, reason):
     elif change == "invalid_label":
         first["label"] = "true"
     else:
-        data["segments"][0]["disposition"] = "non_factual"
+        data["non_factual_segment_ids"] = ["A1"]
     provider.verify_once.return_value = response(data)
     result = judge.verify_answer(*ids)
     assert result.status == "verification_failed" and not result.claims
@@ -171,16 +173,23 @@ def test_completion_policy(saved, reply, status):
 def test_unassessed_segment_and_claim_cap_are_incomplete(saved):
     ids, provider, *_ = saved
     data = valid()
-    data["segments"][0]["disposition"] = "unassessed"
     data["claims"] = data["claims"][1:]
-    for idx, claim in enumerate(data["claims"], 1):
-        claim["claim_id"] = f"C{idx}"
     provider.verify_once.return_value = response(data)
     assert judge.verify_answer(*ids).status == "incomplete"
     data = valid()
-    data["claims"].extend(dict(data["claims"][2], claim_id=f"C{i}") for i in (5, 6))
+    data["claims"].extend(dict(data["claims"][3], quotes=[{"segment_id": "A3", "text": text}])
+                          for text in ("Size", "3 mm"))
     provider.verify_once.return_value = response(data)
     assert "claim_cap_reached" in judge.verify_answer(*ids).limitations
+
+
+def test_rejects_ambiguous_quote_in_same_segment(saved):
+    ids, provider, logs, sessions, _ = saved
+    with sessions.begin() as db:
+        db.get(Message, ids[-1]).content = ANSWER.replace("Use 2 A", "Use 2 A; Use 2 A")
+    provider.verify_once.return_value = response(valid())
+    assert judge.verify_answer(*ids).status == "verification_failed"
+    assert logs.call_args.kwargs["failure"] == "answer_span"
 
 
 @pytest.mark.parametrize(("failure", "status", "reason"), [

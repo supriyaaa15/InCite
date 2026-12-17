@@ -2,8 +2,10 @@
 
 ## Unreleased
 
+- Simplified the internal verification contract to exact quotes resolved in Python. The paired ten-case GPT-OSS 120B development check missed the original gates, so verification remains disabled.
+
 - Save private prompt evidence fingerprints for supported structured Q&A and return the saved assistant message ID.
-- Add a disabled-by-default internal answer assessor with bounded structured judging, exact answer spans and fresh evidence revalidation. This checkpoint adds no public verification route and has no live semantic accuracy results.
+- Added a disabled-by-default internal answer assessor with bounded structured judging, exact answer spans and fresh evidence revalidation. The assessor has no public route or frontend integration.
 
 ### Research library and chats
 

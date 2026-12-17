@@ -76,7 +76,7 @@ class Settings(BaseSettings):
     LLM_TOTAL_TIMEOUT_SECONDS: float = Field(45, gt=0, le=120)
     LLM_MAX_ATTEMPTS: int = Field(4, ge=1, le=8)
     VERIFICATION_ENABLED: bool = False
-    VERIFICATION_MODEL: Literal["openai/gpt-oss-20b"] = "openai/gpt-oss-20b"
+    VERIFICATION_MODEL: Literal["openai/gpt-oss-120b", "openai/gpt-oss-20b"] = "openai/gpt-oss-120b"
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 

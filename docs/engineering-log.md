@@ -1334,3 +1334,81 @@ redirect, rate-limit and server-error responses. Fresh-session evidence
 checks used a disposable SQLite database. This checkpoint sent zero live Groq
 requests. Live compatibility, token usage, latency and semantic accuracy
 remain unmeasured.
+
+## Synthetic answer-assessment pilot preparation
+
+Prepared 24 fictional saved answers with 29 provisional AI-generated claims
+and a worksheet in four batches of six. The draft includes 10 supported,
+3 partially supported, 9 contradicted and 7 insufficient-evidence claims. It
+covers scope, quantities, paraphrases, factual premises in recommendations,
+conflicting sources, prompt injection, multi-passage evidence and omissions.
+Zero cases have been human-reviewed. The fixture has yet to be frozen.
+
+The offline scorer separates matched-only classification from end-to-end
+classification. Missing gold claims count against end-to-end recall, including
+those in failed or unsent cases. Invented and duplicate predictions count
+against precision. A reviewed one-to-one mapping handles paraphrases and the
+source rubric allows alternate admissible combinations. Fabricated records
+have a separate mode and cannot yield a pilot verdict. See the
+[scoring and future execution procedure](answer-evaluation.md#offline-scoring).
+
+All 24 cases passed the actual local verification input gate without invoking
+the provider. The conservative input estimates, including the framing
+allowance, ranged from 4,463 to 4,696. They are distinct from measured Groq
+token usage. The 17 new offline scoring tests and 36 existing verification
+tests passed together. No production prompt, adapter or verification setting
+changed, and zero provider requests or semantic evaluation runs were made.
+
+### Human review and claim decomposition
+
+One reviewer with AI assistance reviewed the original 24 cases before predictions. Eighteen judgments were accepted unchanged. The six approved corrections clarified bench failure, offline scanning versus printing, local storage versus export, reservation versus delivery, online report saving, and tray-to-rack retention. The revised original set contains 32 claims and no partial-support claims. Three new draft cases each test one property over a partly evidenced scope. With those additions the draft contains 35 claims in 27 cases. The six revisions await final confirmation and the three additions await first review. No independent second review or agreement measurement took place.
+
+The mandatory joint-evidence denominator now includes SEM18 and SEM20. SEM19 retains both admissible evidence options and stays outside that denominator. Thresholds remain unchanged. All 17 focused offline scoring tests passed, including production input gating, span and reference validation, omission and invented-claim penalties, and failed or missing outcomes. No provider requests or judge predictions were made.
+
+### Frozen semantic fixture and offline capture
+
+The reviewer approved SEM25 and SEM26 unchanged, approved revised level-shelf wording for SEM27 and confirmed the six earlier changes from the implementation report without independently inspecting the revised fixture bytes. All 27 cases are now confirmed by one reviewer with AI assistance. Twenty were approved unchanged and seven with corrections. There was no second reviewer, agreement measurement or judge output during annotation.
+
+The frozen set contains 35 claims across all four labels. SEM18 and SEM20 form the mandatory joint-evidence denominator. SEM19 also accepts a standalone source. The predeclared gates are unchanged. The offline-only capture uses the production verifier, isolated SQLite and the real SDK with a mock HTTP transport. A fabricated claim-free acknowledgement exercises validation and evidence rechecking. See the [reproducibility manifest](answer-verification-reproducibility.json) for exact fingerprints, configuration and input estimates. Raw bodies remain outside Git. No live requests or semantic measurements were made.
+
+### Live semantic pilot outcome
+
+The frozen pilot made exactly 27 hash-checked, durably reserved requests to
+GPT-OSS 20B without retries. All returned HTTP 200. The production validator
+accepted 16 and rejected 11. Provisional alignment yielded 15/35 claim
+coverage, matched-only macro F1 0.664, end-to-end macro F1 0.405, source
+precision 10/17 and mandatory joint coverage 0/2. Human alignment is pending.
+The fixture, scorer, judge and acceptance thresholds remain unchanged.
+See the [live pilot results](answer-evaluation.md#first-live-semantic-pilot)
+for token usage, latency, error breakdown and gate outcomes.
+
+### Bounded verification improvement
+
+The original GPT-OSS 20B run remains recorded with 16/27 assessments accepted
+and 11 rejected. The fixture now serves as a regression set. The candidate
+uses strict structured output from configurable GPT-OSS 120B by default.
+Python derives IDs, offsets, counts and unassessed segments from exact quotes.
+The wire contract omits generated offsets and free-text explanations. The
+evidence checks, fresh-session revalidation and one-attempt limits remain.
+
+The ten fixed regression requests were captured offline with the actual SDK
+and screened for exact synthetic content. The [candidate manifest](answer-verification-candidate-payloads.json)
+records their hashes. No candidate predictions or live requests were made.
+
+### Paired verification decision
+
+The ten-case GPT-OSS 120B candidate produced two complete, five rejected and
+three incomplete assessments, versus seven complete, three rejected and zero
+incomplete for GPT-OSS 20B on those same cases. Five candidate outputs cited
+evidence IDs as answer-quote segment IDs. Provisional extraction fell from
+7/13 to 4/13 and end-to-end macro F1 from 0.402 to 0.250. All ten candidate
+requests were hash-checked, reserved before sending and returned HTTP 200.
+No attempts were retried. Keep verification disabled and move on to OCR and
+multimodal RAG. The [paired results](answer-evaluation.md#paired-development-regression-results)
+record the unchanged gates, telemetry and remaining SEM05 alignment question.
+Even crediting SEM05 to one gold claim would raise candidate extraction only
+to 5/13, so the unresolved alignment cannot change the rollout decision.
+The focused verification and scoring suites passed all 54 tests before the
+live regression check. The closeout reviewed those results without rerunning
+the suites. The internal assessor remains disabled by default and the normal
+answer-generation path is unchanged.
