@@ -124,6 +124,42 @@ sidebars, rotated text and pages with several column regions. OCR still
 supplies plain text without geometry. Bounding boxes are used for ordering
 only and are not stored for visual citations.
 
+### Bordered digital table extraction
+
+PyMuPDF's line strategy considers one upright, rectangular table per page.
+It requires a simple internal header with unique labels, at least two data
+rows and a column of numeric-looking values. Merged cells, side-by-side prose and
+inconsistent cell geometry trigger the existing native or two-column
+fallback. The extractor reconciles cell text with native word positions
+and checks that removing the table blocks would account for every original
+word in that region. Prose above and below remains separate, with the
+existing two-column rule available to each band. A caption remains in
+the prose once.
+
+Accepted material is packed into whole-row chunks. Each row repeats its
+header labels with the original numeric strings and units. A known empty
+cell is serialized as two quotation marks. Tables whose cell text would be
+ambiguous with the row separators or empty-cell marker use the existing
+extraction path. Repeated rows remain distinct.
+Row groups follow the existing word budget without row overlap. If one
+row exceeds that budget, the page uses existing chunking. Prose continues
+to use the normal overlap.
+
+Table detection is skipped above 3,000 native words or 400 drawing items
+per page. Validation accepts at most 300 cells. Those checks limit table
+processing after native parsing and drawing inspection. They do not bound
+PDF decoding time. The native text lock protects the shared table buffers
+and glyph-height setting in pinned PyMuPDF 1.24.10. OCR and embedding run
+outside that lock.
+
+Only new ingestion uses this path. The worker keeps the same physical page
+numbers, document UUIDs, canonical chunk ID format, evidence manifests and
+citation interfaces. Scanned tables still enter through plain-text OCR when
+eligible. Tables across pages, borderless tables, structural headers in
+merged cells and region-level citations are outside this scope. The
+[engineering log](engineering-log.md#docling-proof-of-concept-and-table-ingestion-decision)
+records the isolated Docling comparison.
+
 ### Selective scanned-page OCR
 
 - Upload preflight checks PDF format, size, encryption and physical page count. The worker first tries native text on each page. On a textless page, a visible image placement covering at least 10% of the page triggers a grayscale render. An all-white or near-white raster is skipped. Other candidates go through the local English Tesseract CLI. Image bytes and recognized text travel through pipes. The original file is served unchanged.

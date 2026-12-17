@@ -6,26 +6,32 @@ implementation instead of two copies drifting apart.
 """
 
 import re
+from threading import Lock
 
 import fitz  # PyMuPDF
 
 from app.utils.page_ocr import ScanReader
+from app.utils.pdf_tables import TablePage, extract_table_page
+
+
+# Table extraction in pinned PyMuPDF uses shared process state.
+_pdf_text_lock = Lock()
 
 
 class _LayoutText(str):
     """Text from an accepted layout, with block boundaries to retain in chunks."""
 
 
-def _two_column_text(page, textpage, native: str) -> str:
-    if page.rotation:
-        return native
-
-    blocks = [
+def _native_blocks(textpage):
+    return [
         (*block[:4], block[4].replace("\x00", ""))
         for block in textpage.extractBLOCKS()
         if block[6] == 0 and block[4].replace("\x00", "").strip()
     ]
-    if " ".join(block[4] for block in blocks).split() != native.split():
+
+
+def _two_column_text(page, blocks, native: str) -> str:
+    if page.rotation or " ".join(block[4] for block in blocks).split() != native.split():
         return native
 
     # Only consider a two-column body around the page midpoint.
@@ -76,7 +82,7 @@ def _two_column_text(page, textpage, native: str) -> str:
 
 def iter_pages(pdf_path: str, *, check_active=None):
     """
-    Yields non-empty pages one at a time as (page_number, page_text).
+    Yields non-empty pages as (physical_page, text or validated TablePage).
 
     This is the streaming form used by ingestion so it can process a PDF
     incrementally instead of materializing the entire page list first.
@@ -84,23 +90,30 @@ def iter_pages(pdf_path: str, *, check_active=None):
     scans = ScanReader(check_active)
     with fitz.open(pdf_path) as pdf:
         for i, page in enumerate(pdf, start=1):
-            textpage = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)
-            text = textpage.extractText().replace("\x00", "")
-            if text.strip():
-                try:
-                    text = _two_column_text(page, textpage, text)
-                except Exception:
-                    # Layout is optional when native extraction has already succeeded.
-                    pass
-            if not text.strip():
-                text = scans.extract(page)
-            if text.strip():
-                yield i, text
+            table_page = None
+            with _pdf_text_lock:
+                textpage = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)
+                native = text = textpage.extractText().replace("\x00", "")
+                if native.strip():
+                    try:
+                        blocks = _native_blocks(textpage)
+                        text = _two_column_text(page, blocks, native)
+                        table_page = extract_table_page(page, textpage, blocks, native, text, _two_column_text)
+                    except Exception:
+                        # Keep the last successful extraction if optional processing fails.
+                        pass
+            if table_page is not None:
+                yield i, table_page
+            else:
+                if not text.strip():
+                    text = scans.extract(page)
+                if text.strip():
+                    yield i, text
 
 
-def load_pages(pdf_path: str) -> list[tuple[int, str]]:
+def load_pages(pdf_path: str) -> list[tuple[int, str | TablePage]]:
     """
-    Returns [(page_number, page_text), ...]. Page numbers start at 1.
+    Collects the page records from iter_pages. Physical page numbers start at 1.
 
     Uses PyMuPDF (fitz) instead of pdfplumber — measured via the
     ingestion timing instrumentation (see ingestion_service.py) as the
@@ -114,9 +127,25 @@ def load_pages(pdf_path: str) -> list[tuple[int, str]]:
     return list(iter_pages(pdf_path))
 
 
-def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
+def chunk_text(text: str | TablePage, chunk_size: int, overlap: int) -> list[str]:
     """Word-based overlapping chunks. See docs/design-decisions.md for the
     known limitation around small trailing chunks."""
+    if isinstance(text, TablePage):
+        row_sizes = [len(row.split()) for row in text.rows]
+        if max(row_sizes) > chunk_size:
+            return chunk_text(text.fallback, chunk_size, overlap)
+
+        chunks = chunk_text(text.before, chunk_size, overlap)
+        start, words = 0, 0
+        for end, row_size in enumerate(row_sizes):
+            if words + row_size > chunk_size:
+                chunks.append("\n".join(text.rows[start:end]))
+                start, words = end, 0
+            words += row_size
+        chunks.append("\n".join(text.rows[start:]))
+        chunks.extend(chunk_text(text.after, chunk_size, overlap))
+        return chunks
+
     words = text.split()
     if not words:
         return []

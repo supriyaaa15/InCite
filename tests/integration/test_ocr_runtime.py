@@ -123,6 +123,34 @@ class OCRRuntimeTests(unittest.TestCase):
             self.assertEqual(get_collection_store(str(self.collection)).count(), 0)
             self.assertEqual(retrieval_service.retrieve(self.collection, "research notes", db), [])
 
+    def test_table_retrieval_preserves_row_and_physical_page(self):
+        from app.core.database import SessionLocal
+        from app.models import Chunk, Document
+        from app.services import ingestion_service, retrieval_service
+        from sqlalchemy import select
+        from test_pdf_tables import EAST, write_readings_pdf
+
+        write_readings_pdf(self.path, prose=True, blank_first=True)
+        with SessionLocal.begin() as db:
+            db.add(Document(id=self.doc, collection_id=self.collection, filename="synthetic.pdf",
+                            file_path=str(self.path)))
+        ingestion_service.ingest_document(str(self.doc))
+        with SessionLocal() as db:
+            doc = db.get(Document, self.doc)
+            self.assertEqual(doc.status.value, "ready", doc.error_code)
+            self.assertEqual(doc.page_count, 1)
+            chunks = db.scalars(select(Chunk).where(Chunk.document_id == self.doc)
+                                .order_by(Chunk.chunk_index)).all()
+            self.assertEqual([chunk.chroma_id for chunk in chunks],
+                             [f"{self.doc}_p2_c{i}" for i in range(3)])
+            self.assertIn(EAST, chunks[1].content)
+            query = "Station East Temp (C)"
+            results = retrieval_service.retrieve(self.collection, query, db)
+            cards = retrieval_service.to_public(retrieval_service.build_citations(results), query)
+            self.assertEqual(cards[0]["document_id"], str(self.doc))
+            self.assertEqual(cards[0]["page_number"], 2)
+            self.assertIn(EAST, cards[0]["excerpt"])
+
     def test_deletion_during_ocr(self):
         from app.core.database import SessionLocal
         from app.models import Document, Chunk

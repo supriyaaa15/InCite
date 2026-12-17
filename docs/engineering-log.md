@@ -4,6 +4,80 @@ This log records decisions, experiments, and verification as they happened.
 Test counts and deployment observations apply to the milestone where they
 appear. See the [architecture guide](architecture.md) for the current design.
 
+## Docling proof of concept and table ingestion decision
+
+Docling Slim 2.159.1 ran in a disposable Python 3.11.18 environment with CPU
+PyTorch 2.16.0, Heron, TableFormer Accurate and English Tesseract. Public
+weights were provisioned before conversion. All seven synthetic fixtures
+completed with container networking disabled. The application environment
+and Docker configuration stayed unchanged.
+
+- Single column. Both paths preserved text and order. Docling split the
+  paragraphs and classified both the title and Methods as section headers.
+- Two columns. Both read left before right. Docling classified the title as
+  text and carried the left-column heading into right-column chunk metadata.
+- Scan. Both Tesseract paths recognized the sentence exactly. Docling added
+  page-1 geometry. Orientation detection warned on the short fixture.
+- Bordered table. Docling preserved the 4-by-3 grid and numeric strings. It
+  omitted a cell object for the blank and did not mark the first row as
+  headers. The chunker used column positions for values. PyMuPDF's line
+  strategy returned explicit header names and an empty cell.
+- Borderless table. Docling retained the units and gave each row as plain
+  text, without a table. PyMuPDF's line strategy found no grid. Its text
+  strategy lost a unit and inserted empty rows.
+- Merged header. Docling captured the horizontal span and lower-level
+  header flags, but missed the vertical span that PyMuPDF showed in the
+  geometry. Its chunk still used numeric column positions.
+- Table with surrounding prose. Docling retained both paragraphs and the
+  caption in order, with the caption labeled as text. Both preserved
+  physical page 2 after a blank page.
+
+On a two-CPU container, the installed environment occupied 1,834 MiB,
+including its own PyTorch, and public model artifacts occupied 367 MiB.
+Fresh-process initialization took 22.18 seconds. The seven conversions
+took 2.66–9.63 seconds each. Peak process RSS was about 1,340 MiB, excluding
+child processes. These are single-run observations, without production
+load or a compressed image-size comparison.
+
+The tested Docling Core 2.110.0 requires pydantic-settings 2.14 or newer,
+while InCite pins 2.5.2. The isolated stack also used newer PyTorch,
+Pydantic and NumPy. Conversion and chunking extras supplied SciPy, Rtree
+and Tree-sitter. Docling code is MIT, Heron is labeled Apache-2.0, and the
+pinned TableFormer model card identifies CDLA-Permissive-2.0. The proof of
+concept did not measure retrieval quality, scanned-table accuracy,
+multimodal behavior or viewer alignment.
+
+InCite will retain PyMuPDF and recognize simple bordered tables. On these
+fixtures, Docling's structured geometry did not justify replacing the
+standard parser or maintaining a second production pipeline. This choice
+reflects the current scope and sample. The isolated artifacts are retained
+outside the repository.
+
+## Bordered digital table ingestion
+
+The PyMuPDF line strategy now replaces a single unambiguous digital grid
+with labeled row groups. A native-text and geometry check gates the
+replacement. Header labels and original number strings stay together.
+Empty cell positions, repeated rows and prose outside the table are
+preserved. Unsupported detections and rows that exceed the chunk budget
+use existing extraction. The pinned table detector uses shared buffers and
+changes global glyph-height mode, so ingestion serializes native text
+extraction and table processing and restores the mode on failure.
+
+The final local run passed 25 focused tests and skipped the real Tesseract
+check on the host. The disposable container run passed eight table tests,
+seven OCR tests including real Tesseract, and a PostgreSQL/Chroma ingestion
+and retrieval check using the offline MiniLM snapshot. That check retrieved
+East's `3.125` reading with its temperature label and physical page 2
+from a PDF with a blank first page. It verified the document UUID and
+canonical chunk IDs. A ninth table test for an oversized grid passed in
+the final local run. The existing Chroma telemetry warning appeared and
+did not affect the check. No live provider or Docling run was needed.
+
+Final review added a fallback for literal row separators and the empty-cell
+marker in source cells so their contents cannot be confused with the
+structured row syntax. All ten table tests passed in the focused rerun.
+
 ## Conservative two-column PDF extraction
 
 The pinned PyMuPDF 1.24.10 interleaved a staggered synthetic two-column page

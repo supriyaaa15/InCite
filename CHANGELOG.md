@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added conservative bordered digital table extraction. Accepted tables keep each value with its column label in retrieval chunks.
+
 - Corrected reading order for clear two-column digital PDF pages and preserved their text-block boundaries in chunks. Uncertain layouts retain native extraction.
 
 - Added selective offline English OCR for newly ingested scanned PDF pages, preserving physical page citations and reporting incomplete recognition as an ingestion failure.
