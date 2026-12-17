@@ -41,6 +41,7 @@ class Message(TimestampedUUIDBase):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     # [{document_name, page_number, chunk_text, score}, ...]
     citations: Mapped[list] = mapped_column(JSON, nullable=True)
+    evidence_manifest: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     recommended_documents: Mapped[list | None] = mapped_column(JSON, nullable=True)
     comparison_sections: Mapped[list | None] = mapped_column(JSON, nullable=True)
 

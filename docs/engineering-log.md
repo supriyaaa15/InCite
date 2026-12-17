@@ -1269,3 +1269,33 @@ remains opt-in. This fixture already had perfect Recall@5 before expansion.
 It shows that the tested strategy did not help these cases, while leaving
 open whether harder vocabulary mismatches would benefit.
 [Pilot results](retrieval-evaluation.md#corpus-aware-query-expansion-pilot)
+
+## Answer evidence provenance
+
+Capture provenance at the final evidence selection boundary and store it
+atomically with the answer. Retrieval diagnostics and displayed excerpts serve
+different purposes. Store versioned references and exact-text fingerprints
+instead of duplicating passage contents. Keep public response fields separate
+from internal evidence metadata.
+
+The resolver checks all referenced chunks and will re-resolve evidence in a
+fresh transaction before a future assessment is returned. The resolver takes
+no row locks. End its short read transaction before any future provider call.
+Logical deletion blocks new resolution. A deletion committed during judging
+suppresses results when the final recheck detects it. Provider payloads
+already sent cannot be recalled, and the final check cannot revoke bytes
+already delivered to the client.
+
+Disposable PostgreSQL 16 verified upgrade, SQL nulls on old messages,
+manifest-bearing writes, downgrade, and re-upgrade. The focused
+PostgreSQL/Chroma run passed all 10 cases, and 186 related unit tests passed.
+The broader integration rerun recorded 85 passes and one failure.
+`test_busy_collection_does_not_starve_later_document` in
+`tests/integration/test_phase1a.py` failed at
+`assert db.get(Document, later_id) is None`. The test holds the artifact lock
+for a collection with 16 queued document deletions, queues a later document in
+a second collection, and runs cleanup twice with the clock advanced by one
+poll interval between passes. The later document row remained after pass two.
+The same assertion failed in a disposable PostgreSQL 16 and Chroma run from
+unchanged base commit `3ff0b56`, running the integration module in order and
+stopping at the first failure. Cleanup scheduling investigation is deferred.

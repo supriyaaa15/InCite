@@ -157,6 +157,22 @@ structural costs were reviewed in code and remain unmeasured.
 
 ## Generation and history
 
+Supported structured Q&A messages carry a private version 1 evidence manifest.
+The same ordered evidence map drives prompt rendering and manifest construction.
+Each entry records its prompt label, document UUID and filename, physical page,
+chunk index, canonical identity, and SHA-256 of the exact UTF-8 passage.
+Validated selected labels are stored separately from the full prompt set.
+The message insert commits provenance and citations together. Migration
+`f6a7b8c9d0e1` extends `e5f6a7b8c9d0` with one nullable JSON column.
+Historical rows retain null with no provenance backfill. Downgrade drops
+provenance while preserving message content. Migration verification used
+disposable PostgreSQL. The live database has yet to receive this revision.
+
+The internal resolver reads PostgreSQL and requires the full original passage
+set, matching fingerprints, and ready documents in an active owned collection.
+The immediate chat response includes the saved assistant UUID. Public chat
+schemas omit the manifest, full chunks and fingerprints.
+
 Q&A labels each score-filtered passage with a request-local ID such as `S1`.
 The same ordered evidence map builds every retry's prompt and resolves the
 model's `used_source_ids`. For a supported answer, valid selections become

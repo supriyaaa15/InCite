@@ -49,6 +49,7 @@ def create_message(
     citations: list[dict] | None = None,
     recommended_documents: list[dict] | None = None,
     comparison_sections: list[dict] | None = None,
+    evidence_manifest: dict | None = None,
 ) -> Message:
     message = Message(
         session_id=session_id,
@@ -57,6 +58,7 @@ def create_message(
         citations=citations,
         recommended_documents=recommended_documents,
         comparison_sections=comparison_sections,
+        evidence_manifest=evidence_manifest,
     )
     db.add(message)
     db.commit()

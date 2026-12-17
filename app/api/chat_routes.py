@@ -33,6 +33,7 @@ def send_message(
             follow_up_questions,
             recommended_documents,
             comparison_sections,
+            assistant_message_id,
             is_conversational,
             source_attribution_unavailable,
         ) = chat_service.send_message(
@@ -60,6 +61,7 @@ def send_message(
         # Rollback of a failed diagnostic write may expire ORM attributes.
         # The persisted session identity is available without a database read.
         session_id=inspect(session).identity[0],
+        assistant_message_id=assistant_message_id,
         message=answer,
         reasoning=reasoning,
         citations=citations,

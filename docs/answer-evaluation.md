@@ -267,3 +267,20 @@ dimension. Call synthetic verification a test of code behavior. Report
 quality measured on reviewed saved answers only, with the case count and
 limitations. Any live capture should be separately authorized and use a fixed
 case and request budget, including retries. Reuse the saved output for review.
+
+## Evidence provenance for saved answers
+
+Retrieval diagnostics list ranked candidates before prompt filtering. Citation
+cards expose selected excerpts. For new supported structured Q&A, the private
+message manifest records the exact ordered passage identities and fingerprints
+used by generation. SHA-256 checks text integrity, including whitespace and
+Unicode, while ownership and stage-specific eligibility are checked separately.
+The fingerprint establishes byte equality under the hash assumption. Entailment
+and document accuracy require separate assessment. Claim-level verification
+remains unimplemented.
+
+The internal resolver reads the original chunks from PostgreSQL. Missing or
+changed chunks, malformed manifests, and inactive documents or collections
+make the complete original evidence unavailable. Historic messages have no
+manifest. Evidence resolution uses no citation excerpts and performs no new
+retrieval.

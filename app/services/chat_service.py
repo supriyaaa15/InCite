@@ -16,6 +16,7 @@ from app.models.document import DocumentStatus
 from app.repositories import chat_repository, document_repository, query_log_repository
 from app.services import collection_service, comparison_service, retrieval_service
 from app.services.conversational_intent import conversational_reply
+from app.services.evidence_provenance import build_manifest
 from app.services.query_processing import rewrite_for_retrieval
 from app.services.follow_up_questions import questions_already_in_answer, separate_follow_up_section, unique_questions
 
@@ -398,14 +399,14 @@ def send_message(
     collection_id: uuid.UUID,
     message_text: str,
     session_id: uuid.UUID | None,
-) -> tuple[ChatSession, str, str, list[dict], str | None, list[str], list, list, bool, bool]:
+) -> tuple[ChatSession, str, str, list[dict], str | None, list[str], list, list, uuid.UUID, bool, bool]:
     """
     Full chat orchestration: classify intent, retrieve, branch to the right
     generator (QUESTION → _generate_answer, RECOMMEND/COMPARE → comparison_service),
     persist, and return.
 
     Returns (session, answer, reasoning, public_citations, confidence,
-    follow_up_questions, recommended_documents, comparison_sections, is_conversational,
+    follow_up_questions, recommended_documents, comparison_sections, assistant_message_id, is_conversational,
     source_attribution_unavailable).
 
     Confidence is None for RECOMMEND and COMPARE with eligible evidence.
@@ -435,8 +436,8 @@ def send_message(
         if session is None:
             session = chat_repository.create_session(db, user_id, collection_id, title=message_text[:60])
         chat_repository.create_message(db, session.id, role=MessageRole.user, content=message_text)
-        chat_repository.create_message(db, session.id, role=MessageRole.assistant, content=reply, citations=[])
-        return session, reply, "", [], None, [], [], [], True, False
+        saved = chat_repository.create_message(db, session.id, role=MessageRole.assistant, content=reply, citations=[])
+        return session, reply, "", [], None, [], [], [], saved.id, True, False
 
     # ── Intent classification ───────────────────────────────────────────
     intent = classify_intent(message_text, recent_user_messages)
@@ -486,6 +487,7 @@ def send_message(
     supported = False
     associated_citations = []
     attribution = None
+    evidence_manifest = None
     reasoning = ""
     confidence = None
     follow_up_questions = []
@@ -534,6 +536,7 @@ def send_message(
                 confidence = "error"
             associated_citations, attribution = _validate_source_ids(prompt_sources, used_source_ids, supported)
             if supported:
+                evidence_manifest = build_manifest(prompt_sources, attribution["accepted"])
                 reasoning = (reasoning or _fallback_reasoning(associated_citations)) if associated_citations else ""
                 top_score = max(c["score"] for c in filtered_citations)
                 if top_score >= settings.HIGH_CONFIDENCE_THRESHOLD:
@@ -573,7 +576,9 @@ def send_message(
         citations=public_citations,
         recommended_documents=rec_docs_data,
         comparison_sections=comp_secs_data,
+        evidence_manifest=evidence_manifest,
     )
+    assistant_message_id = assistant_message.id
 
     # Logged from the ORIGINAL unfiltered citations, deliberately — this
     # table exists for debugging retrieval quality, so it should show
@@ -585,7 +590,7 @@ def send_message(
         # connection for diagnostics so concurrent turns need no second checkout.
         query_log_repository.create(
             db,
-            message_id=assistant_message.id,
+            message_id=assistant_message_id,
             retrieved_chunk_ids=retrieved_chunk_ids,
             similarity_scores=[c["score"] for c in citations],
             top_k=retrieval_top_k,
@@ -609,6 +614,7 @@ def send_message(
         follow_up_questions,
         recommended_documents,
         comparison_sections,
+        assistant_message_id,
         False,
         attribution is not None and attribution["missing"],
     )

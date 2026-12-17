@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Save private prompt evidence fingerprints for supported structured Q&A and return the saved assistant message ID.
+
 ### Research library and chats
 
 - Added opt-in corpus-aware acronym expansion for hybrid Q&A. The synthetic pilot found no evidence coverage gain, so the default stays disabled.

@@ -33,6 +33,7 @@ class ComparisonSection(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    assistant_message_id: uuid.UUID | None = None
     session_id: uuid.UUID
     message: str
     reasoning: str

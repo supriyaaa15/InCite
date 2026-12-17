@@ -110,7 +110,29 @@ def migrated_database():
                 "VALUES (:id, :collection_id, 'existing.pdf', 'synthetic.pdf', 'ready')"
             ), {"id": doc_id, "collection_id": collection_id})
         command.upgrade(config, "head")
+        legacy_session, legacy_message = uuid4(), uuid4()
+        command.downgrade(config, "e5f6a7b8c9d0")
+        with engine.begin() as connection:
+            connection.execute(text("INSERT INTO chat_sessions (id, user_id, collection_id) VALUES (:s, :u, :c)"),
+                               {"s": legacy_session, "u": user_id, "c": collection_id})
+            connection.execute(text("INSERT INTO messages (id, session_id, role, content) VALUES (:m, :s, 'assistant', 'Legacy')"),
+                               {"m": legacy_message, "s": legacy_session})
+        command.upgrade(config, "head")
         with SessionLocal() as db:
+            legacy = db.get(Message, legacy_message)
+            assert legacy.evidence_manifest is None and legacy.content == "Legacy"
+            legacy.evidence_manifest = {"version": 1}
+            db.commit()
+        command.downgrade(config, "e5f6a7b8c9d0")
+        with engine.connect() as connection:
+            assert connection.scalar(text("SELECT content FROM messages WHERE id=:m"), {"m": legacy_message}) == "Legacy"
+            assert not connection.scalar(text(
+                "SELECT count(*) FROM information_schema.columns "
+                "WHERE table_name='messages' AND column_name='evidence_manifest'"
+            ))
+        command.upgrade(config, "head")
+        with SessionLocal() as db:
+            assert db.get(Message, legacy_message).evidence_manifest is None
             assert document_repository.get_ready_document_names(db, collection_id, {doc_id}) == {doc_id: "existing.pdf"}
             collection = db.get(Collection, collection_id)
             assert collection.delete_requested_at is None and collection.cleanup_completed_at is None
@@ -1279,6 +1301,7 @@ def test_http_citation_preserves_physical_pdf_page_and_excerpt(corpus, monkeypat
 
 
 def test_legacy_citation_still_restores_without_a_document_id(corpus):
+    from app.services.evidence_provenance import EvidenceUnavailable, resolve_evidence
     legacy_card = {"document_name": "Shared name.pdf", "page_number": 2, "excerpt": "Earlier excerpt.", "score": 0.9}
     message = corpus.db.scalar(select(Message).where(Message.session_id == corpus.session_id,
                                                      Message.role == MessageRole.assistant))
@@ -1290,6 +1313,9 @@ def test_legacy_citation_still_restores_without_a_document_id(corpus):
     assert history.json()[-1]["citations"] == [{**legacy_card, "document_id": None}]
     corpus.db.refresh(message)
     assert message.citations == [legacy_card]
+    assert message.evidence_manifest is None
+    with pytest.raises(EvidenceUnavailable):
+        resolve_evidence(corpus.db, corpus.owner_id, corpus.session_id, message.id)
 
 
 @pytest.mark.parametrize("source_ids,selected_pages", [
@@ -1297,12 +1323,22 @@ def test_legacy_citation_still_restores_without_a_document_id(corpus):
     (["S6"], []),
 ])
 def test_http_saves_selected_sources_and_keeps_full_retrieval_log(corpus, monkeypatch, source_ids, selected_pages):
+    from hashlib import sha256
+    from app.services.evidence_provenance import EvidenceAccessDenied, EvidenceUnavailable, resolve_evidence, revalidate_evidence
+
     document_id = uuid4()
     evidence = [
         {"document_id": str(document_id), "document_name": "synthetic.pdf", "page_number": index,
-         "chunk_index": 0, "chunk_text": f"Evidence on page {index}.", "score": 0.9 if index < 6 else 0.01}
+         "chunk_index": 0, "chunk_text": f"  Café evidence on page {index}.\n ", "score": 0.9 if index < 6 else 0.01}
         for index in range(1, 7)
     ]
+    corpus.db.add(Document(id=document_id, collection_id=corpus.collection_id, filename="synthetic.pdf",
+                           file_path="synthetic.pdf", status=DocumentStatus.ready))
+    corpus.db.flush()
+    corpus.db.add_all([Chunk(document_id=document_id, page_number=item["page_number"], chunk_index=0,
+                             content=item["chunk_text"], chroma_id=f"{document_id}_p{item['page_number']}_c0")
+                       for item in evidence])
+    corpus.db.commit()
     prompts = []
 
     class Provider:
@@ -1325,7 +1361,7 @@ def test_http_saves_selected_sources_and_keeps_full_retrieval_log(corpus, monkey
 
     [prompt] = prompts
     assert all(f"[S{page}] [Page {page}, synthetic.pdf]" in prompt for page in range(1, 6))
-    assert "Evidence on page 6." not in prompt
+    assert "[S6]" not in prompt
     assert body["message"] == "A readable answer."
     assert body["source_attribution_unavailable"] is (not selected_pages)
     assert [item["page_number"] for item in body["citations"]] == selected_pages
@@ -1335,6 +1371,27 @@ def test_http_saves_selected_sources_and_keeps_full_retrieval_log(corpus, monkey
     log = corpus.db.scalar(select(QueryLog).join(Message).where(Message.session_id == UUID(body["session_id"])))
     assert log.retrieved_chunk_ids == [f"{document_id}_p{page}_c0" for page in range(1, 7)]
     assert log.similarity_scores == [item["score"] for item in evidence]
+    message_id = UUID(body["assistant_message_id"])
+    session_id = UUID(body["session_id"])
+    assert history.json()[-1]["id"] == str(message_id)
+    assert "evidence_manifest" not in history.json()[-1] and "evidence_manifest" not in body
+    with SessionLocal() as reader:
+        snapshot = resolve_evidence(reader, corpus.owner_id, session_id, message_id)
+        assert snapshot.selected_source_ids == tuple(f"S{page}" for page in selected_pages)
+        for (ref, passage), item in zip(snapshot.passages, evidence[:5], strict=True):
+            assert passage == item["chunk_text"] and passage in prompt
+            assert ref.sha256 == sha256(passage.encode("utf-8")).hexdigest()
+        with pytest.raises(EvidenceAccessDenied):
+            resolve_evidence(reader, corpus.other_user_id, session_id, message_id)
+        reader.rollback()
+    with SessionLocal.begin() as writer:
+        if selected_pages:
+            writer.get(Document, document_id).delete_requested_at = datetime.now(timezone.utc)
+        else:
+            chunk = writer.scalar(select(Chunk).where(Chunk.document_id == document_id, Chunk.page_number == 1))
+            chunk.content += "Changed."
+    with SessionLocal() as reader, pytest.raises(EvidenceUnavailable):
+        revalidate_evidence(reader, corpus.owner_id, session_id, message_id, snapshot)
 
 
 @pytest.mark.parametrize("question", QUESTIONS)
@@ -1365,6 +1422,7 @@ def test_http_provider_failure_does_not_publish_or_save_citation_cards(corpus, m
     assert body["confidence"] == "error"
     assert "Please try again later." in body["message"]
     assert body["citations"] == []
+    assert corpus.db.get(Message, UUID(body["assistant_message_id"])).evidence_manifest is None
     assert body["comparison_sections"] == body["recommended_documents"] == []
     assert history.status_code == 200
     assert history.json()[-1]["citations"] == []
@@ -1412,6 +1470,7 @@ def test_http_unverified_answers_never_publish_or_persist_retrieved_citations(co
     if kind == "malformed":
         expected = "The AI service is temporarily unavailable. Please try again later."
     assert payload["message"] == history.json()[-1]["content"] == expected
+    assert corpus.db.get(Message, UUID(payload["assistant_message_id"])).evidence_manifest is None
     assert payload["citations"] == history.json()[-1]["citations"] == []
     assert payload["follow_up_questions"] == [] and payload["reasoning"] == ""
     assert payload["confidence"] == ("error" if kind == "malformed" else None)
