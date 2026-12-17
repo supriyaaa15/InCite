@@ -284,3 +284,85 @@ changed chunks, malformed manifests, and inactive documents or collections
 make the complete original evidence unavailable. Historic messages have no
 manifest. Evidence resolution uses no citation excerpts and performs no new
 retrieval.
+
+
+## Internal answer assessment
+
+An LLM-as-a-Judge reads a saved answer and its complete original prompt evidence.
+The engine accounts for each nonblank line, then asks the model to identify
+atomic factual claims using exact answer spans. The spans preserve numbers,
+units, negations and qualifiers. One line can contain several claims, and one
+claim can require several passages. Exact offsets and valid source identifiers
+establish traceability. Coverage and semantic accuracy require separate review.
+
+- **Supported** means the evidence establishes every material part.
+- **Partially supported** means the evidence establishes some material parts.
+- **Contradicted** requires affirmative conflicting evidence. When the record
+  both supports and contradicts a material part, record both sets and explain
+  the conflict under this label.
+- **Insufficient evidence** means the evidence neither establishes nor
+  sufficiently contradicts the claim. This label carries no supporting or
+  contradicting source IDs.
+
+Operation statuses are separate from claim labels. Unassessed segments,
+truncated output, unsupported answer formats, oversized inputs and reaching the
+six-claim cap produce incomplete assessments. Evidence unavailability, rate
+limiting and failed verification have separate outcomes. Authorization and
+storage failures keep their existing error distinctions. A structurally valid
+assessment can still omit a material claim or assign an incorrect label. Prompt
+instructions and local validation reduce some injection risks. Embedded text can
+still influence the judge. The assessor runs without tools and saves no results.
+Using a separate judge from the same model family leaves room for correlated
+errors. Independent human labels are needed to measure agreement and accuracy.
+
+The documented GPT-OSS 20B API supports JSON Schema output. This implementation
+uses best-effort schema output followed by strict local validation, one request
+at most, no fallback and at most 2,048 completion tokens. The 8,000-token input
+gate counts serialized UTF-8 bytes for the prompt, instructions, segment
+metadata, complete evidence and schema, then reserves 1,024 tokens for framing.
+This conservative bound uses GPT-OSS's byte-BPE tokenizer design and can be
+more restrictive than actual tokenization. Provider-side framing is unmeasured.
+Reported usage above either limit invalidates the result if usage is available.
+No live requests have tested model compatibility, token usage or latency.
+[Groq Structured Outputs](https://console.groq.com/docs/structured-outputs),
+[Groq GPT-OSS 20B](https://console.groq.com/docs/model/openai/gpt-oss-20b),
+[GPT-OSS tokenizer](https://github.com/openai/gpt-oss/blob/main/gpt_oss/tokenizer.py)
+
+### Proposed human-reviewed semantic pilot
+
+Freeze about 24 synthetic saved answers with exact original evidence and source
+labels. Start with roughly six cases anchored in each of the four labels and
+use mixed-label answers so results can be reported by claim as well as by case.
+Include unit and numerical errors, negation, joint multi-passage evidence,
+irrelevant cited excerpts, affirmative conflicts, injection in both answers
+and passages, several claims in one segment, and plausible details absent from
+the answer. Include separate challenge cases for expected incomplete outcomes.
+
+Two people should independently label atomic material claims with exact spans,
+semantic labels, and admissible supporting and contradicting passage sets.
+Record disagreements and adjudicate before freezing the fixture and rubrics.
+Preserve unresolved items and report their count outside scored denominators.
+Match judge claims to gold claims one-to-one using the frozen span and semantic
+rubric. Unmatched gold claims count as misses. Unmatched judge claims count as
+extra claims and are reviewed for invention. Score all within-budget eligible
+cases and report incomplete outcomes separately. Freeze the prompt, payloads
+and scoring rules before making any authorized test calls.
+
+Proposed pilot gates:
+
+- At least 90% of gold material claims extracted, with zero invented claims on
+  injection cases.
+- Macro F1 of at least 0.80 and precision and recall of at least 0.75 for each
+  label. Report raw counts and every label's support. Missing gold claims count
+  against recall.
+- At most 5% of adjudicated non-supported gold claims wrongly marked supported.
+  Report missed claims separately.
+- At least 90% precision across cited support and contradiction references and
+  at least 85% coverage of required joint evidence sets, with zero accepted
+  source IDs outside the manifest.
+- At most 10% incomplete outcomes on ordinary within-budget eligible answers.
+  All explicit boundary fixtures should give the expected incomplete outcome.
+
+Report counts, latency and token usage by outcome, including provider failures.
+These are proposed gates for a small pilot. New holdout cases would be needed
+after tuning. This checkpoint has no semantic measurements.

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Save private prompt evidence fingerprints for supported structured Q&A and return the saved assistant message ID.
+- Add a disabled-by-default internal answer assessor with bounded structured judging, exact answer spans and fresh evidence revalidation. This checkpoint adds no public verification route and has no live semantic accuracy results.
 
 ### Research library and chats
 

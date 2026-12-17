@@ -27,7 +27,7 @@ class StructuredResponseError(ValueError):
 _JSON_FENCE = re.compile(r"(`{3,})[ \t]*(?:json)?[ \t]*\r?\n(.*?)\r?\n\1[ \t]*", re.IGNORECASE | re.DOTALL)
 
 
-def _decode_json(text: str):
+def _decode_json(text: str, *, strict: bool = False):
     candidate = text.strip().lstrip("\ufeff").strip()
     fence = _JSON_FENCE.fullmatch(candidate)
     if fence:
@@ -41,7 +41,7 @@ def _decode_json(text: str):
             value[key] = entry
         return value
 
-    return json.loads(candidate, strict=False, object_pairs_hook=unique_object)
+    return json.loads(candidate, strict=strict, object_pairs_hook=unique_object)
 
 
 def parse_structured_content(text: str, schema: type[ResponseModel]) -> ResponseModel | None:
@@ -113,32 +113,7 @@ class GroqProvider:
         attempt_deadline = perf_counter() + settings.LLM_ATTEMPT_TIMEOUT_SECONDS
         if (deadline := _deadline.get()) is not None:
             attempt_deadline = min(attempt_deadline, deadline)
-
-        async def send():
-            remaining = attempt_deadline - perf_counter()
-            if remaining <= 0:
-                raise TimeoutError("The provider deadline expired.")
-            timeout = httpx.Timeout(remaining, connect=min(remaining, settings.LLM_CONNECT_TIMEOUT_SECONDS))
-            async with asyncio.timeout(remaining):
-                async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as http:
-                    async with AsyncGroq(
-                        api_key=settings.GROQ_API_KEY, base_url=os.getenv("GROQ_API_BASE"),
-                        timeout=timeout, max_retries=0, http_client=http,
-                    ) as client:
-                        if perf_counter() >= attempt_deadline:
-                            raise TimeoutError("The provider deadline expired.")
-                        return await client.chat.completions.create(
-                            model=self._model, messages=[{"role": "user", "content": prompt}],
-                            temperature=0.1, n=1, stop=None, stream=False, **options,
-                        )
-
-        loop = _get_provider_loop()
-        future = asyncio.run_coroutine_threadsafe(send(), loop)
-        try:
-            response = future.result(timeout=max(0, attempt_deadline - perf_counter()))
-        except TimeoutError:
-            future.cancel()
-            raise TimeoutError("The provider deadline expired.") from None
+        response = self._request_completion(prompt, attempt_deadline, settings.LLM_CONNECT_TIMEOUT_SECONDS, **options)
 
         choices = getattr(response, "choices", None)
         if not isinstance(choices, list) or not choices:
@@ -154,6 +129,52 @@ class GroqProvider:
         ):
             raise StructuredResponseError("The provider returned invalid message fields.")
         return message
+
+    def verify_once(self, prompt: str, response_format: dict, *, deadline: float, cancelled):
+        return self._request_completion(
+            prompt, deadline, 3.0, cancelled=cancelled, response_format=response_format,
+            max_completion_tokens=2048, reasoning_effort="low",
+        )
+
+    def _request_completion(self, prompt: str, attempt_deadline: float, connect_timeout: float, *, cancelled=None, **options):
+
+        async def send():
+            remaining = attempt_deadline - perf_counter()
+            if cancelled is not None and cancelled.is_set():
+                raise asyncio.CancelledError()
+            if remaining <= 0:
+                raise TimeoutError("The provider deadline expired.")
+            timeout = httpx.Timeout(remaining, connect=min(remaining, connect_timeout))
+            async with asyncio.timeout(remaining):
+                async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as http:
+                    async with AsyncGroq(
+                        api_key=settings.GROQ_API_KEY, base_url=os.getenv("GROQ_API_BASE"),
+                        timeout=timeout, max_retries=0, http_client=http,
+                    ) as client:
+                        if cancelled is not None and cancelled.is_set():
+                            raise asyncio.CancelledError()
+                        if perf_counter() >= attempt_deadline:
+                            raise TimeoutError("The provider deadline expired.")
+                        return await client.chat.completions.create(
+                            model=self._model, messages=[{"role": "user", "content": prompt}],
+                            temperature=0.1, n=1, stop=None, stream=False, **options,
+                        )
+
+        loop = _get_provider_loop()
+        future = asyncio.run_coroutine_threadsafe(send(), loop)
+        try:
+            while True:
+                remaining = max(0, attempt_deadline - perf_counter())
+                if cancelled is not None and cancelled.is_set():
+                    raise asyncio.CancelledError()
+                try:
+                    return future.result(timeout=min(remaining, 0.05) if cancelled is not None else remaining)
+                except TimeoutError:
+                    if cancelled is None or future.done() or remaining <= 0:
+                        raise TimeoutError("The provider deadline expired.") from None
+        finally:
+            if not future.done():
+                future.cancel()
 
     def generate_text(self, prompt: str) -> str:
         return self._complete(prompt).content or ""

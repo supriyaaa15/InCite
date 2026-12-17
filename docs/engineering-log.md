@@ -1299,3 +1299,38 @@ poll interval between passes. The later document row remained after pass two.
 The same assertion failed in a disposable PostgreSQL 16 and Chroma run from
 unchanged base commit `3ff0b56`, running the integration module in order and
 stopping at the first failure. Cleanup scheduling investigation is deferred.
+
+
+## Bounded internal answer assessment
+
+The assessor reuses the provenance resolver and the existing asynchronous Groq
+transport. It reads the saved answer and original evidence in one short-lived
+session, closes it during provider work, and checks both again in a fresh
+transaction before releasing an assessment. The path is internal and disabled
+by default. The ordinary chat attempt and time budgets are unchanged.
+
+Structured output is restricted to one completion and validated locally.
+Every nonblank answer segment is accounted for using exact Unicode offsets.
+Claims carry label-specific reference lists, and conflicts retain both evidence
+directions. The backend builds claim text and aggregate counts from valid
+spans and judgments. Operation logs carry an ID, configured model, attempt
+count, duration, usage if available, evidence and claim counts, and fixed
+outcome categories. They omit answer and passage text, identifiers from the
+source material, and raw provider errors.
+
+This is a reusable pattern for model-assisted evaluation. Capture the
+authoritative inputs once, validate the model's references to them, release
+database locks before remote work, and check eligibility again before exposing
+results. Revalidation cannot recall an already transmitted snapshot.
+Schema validity, exact span checks and source integrity leave semantic
+entailment and completeness to a separate calibrated evaluation. See the
+[proposed human-reviewed pilot](answer-evaluation.md#proposed-human-reviewed-semantic-pilot).
+
+The focused verification, Groq adapter, provenance and document-eligibility
+suites passed 138 tests with two existing Pydantic deprecation warnings. After
+adding cancellation, deadline and SDK transport checks, all 36 dedicated
+verification tests passed. HTTPX mock transport observed one request each for
+redirect, rate-limit and server-error responses. Fresh-session evidence
+checks used a disposable SQLite database. This checkpoint sent zero live Groq
+requests. Live compatibility, token usage, latency and semantic accuracy
+remain unmeasured.

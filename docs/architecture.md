@@ -173,6 +173,32 @@ set, matching fingerprints, and ready documents in an active owned collection.
 The immediate chat response includes the saved assistant UUID. Public chat
 schemas omit the manifest, full chunks and fingerprints.
 
+The internal answer assessor is disabled by default and has no route or UI.
+It loads the saved answer and resolves the full original evidence in PostgreSQL,
+closes that session, then asks one configured judge model for a JSON Schema
+assessment. The saved answer and passages are untrusted data. The prompt tells
+the judge to ignore their instructions and provides no executable tools.
+Each nonblank Markdown line has a stable ID and half-open Unicode code-point
+offsets. The judge accounts for each line and may cite several exact answer
+spans per claim. The backend derives claim text and counts from validated fields.
+
+The assessor checks the original evidence and exact saved answer again in a new
+transaction before returning claims. Evidence that changed or became ineligible
+suppresses the assessment. The read and provider handoff are separate operations.
+Deletion can race with transmission after the initial read, and neither
+cancellation nor post-send revalidation can retract bytes already handed off.
+Any future caller needs an authorized evidence-sharing policy for that boundary.
+Assessments are transient. The service never updates the original message or
+citations, queries Chroma, or retrieves replacement passages.
+
+The service uses one request to GPT-OSS 20B with no retry, redirect, fallback,
+or tools. Local waiting is limited to 18 seconds with a connection timeout of
+at most three seconds. Two in-process slots bound overlapping operations. An
+in-progress database read may finish after the caller stops waiting and holds
+its slot until it exits. The provider may still process a request after local
+waiting ends. See [Answer evaluation](answer-evaluation.md#internal-answer-assessment)
+for model limits and the proposed semantic validation.
+
 Q&A labels each score-filtered passage with a request-local ID such as `S1`.
 The same ordered evidence map builds every retry's prompt and resolves the
 model's `used_source_ids`. For a supported answer, valid selections become
