@@ -4,6 +4,23 @@ This log records decisions, experiments, and verification as they happened.
 Test counts and deployment observations apply to the milestone where they
 appear. See the [architecture guide](architecture.md) for the current design.
 
+## Conservative two-column PDF extraction
+
+The pinned PyMuPDF 1.24.10 interleaved a staggered synthetic two-column page
+in both native and coordinate-sorted extraction. Ingestion now uses
+positioned blocks to accept clear two-column pages and preserve their block
+breaks in chunks. The original native string remains the fallback whenever
+the geometry or text integrity check fails. PyMuPDF provides sufficient
+geometry for this scope without introducing Docling or its model assets.
+Physical pages, chunk IDs and the OCR path retain their existing contracts.
+
+Ten synthetic layout tests and six OCR contract tests passed locally. The
+host lacked Tesseract, so the real scan test ran in the existing disposable
+OCR image with the current extraction and OCR modules mounted read-only.
+All seven OCR tests passed in that container. These checks establish
+functional behavior on the fixtures. General layout accuracy and retrieval
+improvements were not measured.
+
 ## Selective local OCR
 
 Previously, upload preflight rejected scan-only PDFs and a mixed document could become ready with scanned pages omitted. Structural validation now admits scans. The worker uses PyMuPDF to preserve native text and render eligible textless pages. The English Tesseract CLI runs offline and can be terminated independently on timeout. Its output follows the existing chunk, embedding and citation path. The [architecture guide](architecture.md#selective-scanned-page-ocr) describes detection, resource limits and deletion checks.

@@ -317,6 +317,8 @@ incite/
 
 ## Known limitations
 
+- Layout-aware extraction improves reading order for clear two-column digital pages. Ambiguous layouts retain PyMuPDF's original extraction order. Tables and visual citation regions are outside this pass.
+
 - PDF ingestion keeps native text and uses local English Tesseract OCR on textless scan-like pages. Docker includes the engine and English data. For source installs, put Tesseract on PATH and install its English language data. Pages with native text bypass OCR, so additional text inside images on those pages can be missed.
 - Citation cards identify retrieved passages. They cannot establish claim-level support or overall answer accuracy.
 - PDF preview and page jumps, chat streaming, and persisted renaming need additional API support. The [UI design guide](docs/ui-design.md) tracks those boundaries.

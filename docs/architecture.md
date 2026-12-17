@@ -94,6 +94,36 @@ Hybrid is the default. See [ADR 007](decisions/007-hybrid-retrieval-default.md) 
 
 Hybrid modes search independent vector and BM25 pools. PostgreSQL checks candidate document IDs in a batch, excludes pending or unavailable documents, and supplies the filenames used in responses and prompts. Hybrid retrieval verifies hydrated chunk IDs and fuses candidates using their original ranks. Optional `hybrid_rerank` applies a CrossEncoder to eligible candidates and falls back to RRF order on reranker failure. A failed SQL eligibility check yields no evidence. See [ADR 001](decisions/001-postgresql-document-eligibility.md), [ADR 004](decisions/004-native-chroma-vector-retrieval.md), and [ADR 006](decisions/006-remove-langchain-core.md).
 
+### Conservative digital-page reading order
+
+PDF content order can alternate between columns. On pinned PyMuPDF 1.24.10,
+a synthetic interleaved page also interleaves with `sort=True`. Ingestion
+reuses a native text-only TextPage to obtain text and positioned blocks.
+PyMuPDF already supplies enough geometry for this narrow case without adding
+Docling's layout model or its runtime provisioning requirements.
+
+The selector accepts upright pages with two similarly wide groups around
+the page midpoint, a distinct gutter, and substantial vertical overlap.
+Each column must contain at least two vertically nonoverlapping blocks.
+One block can span both columns when it covers the body and sits above it.
+If geometry is ambiguous, block text fails to reproduce native text apart
+from whitespace, or layout processing raises, the worker returns the exact
+native text. Accepted blocks are ordered by position, with the optional
+title followed by left and right columns. Each block is emitted once even
+when two blocks contain identical text.
+
+Accepted chunks preserve blank lines between source blocks, including
+headings that PyMuPDF emits as standalone blocks. Word budget, overlap and
+serialization of ordinary native, fallback and OCR chunks are unchanged.
+The original document UUID, physical pages and canonical chunk ID format
+remain the same. Only new ingestion uses this rule. Existing chunks and
+evidence manifests remain intact.
+
+The rule does not reconstruct tables or handle general layouts, such as
+sidebars, rotated text and pages with several column regions. OCR still
+supplies plain text without geometry. Bounding boxes are used for ordering
+only and are not stored for visual citations.
+
 ### Selective scanned-page OCR
 
 - Upload preflight checks PDF format, size, encryption and physical page count. The worker first tries native text on each page. On a textless page, a visible image placement covering at least 10% of the page triggers a grayscale render. An all-white or near-white raster is skipped. Other candidates go through the local English Tesseract CLI. Image bytes and recognized text travel through pipes. The original file is served unchanged.

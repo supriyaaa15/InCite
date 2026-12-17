@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Corrected reading order for clear two-column digital PDF pages and preserved their text-block boundaries in chunks. Uncertain layouts retain native extraction.
+
 - Added selective offline English OCR for newly ingested scanned PDF pages, preserving physical page citations and reporting incomplete recognition as an ingestion failure.
 
 - Simplified the internal verification contract to exact quotes resolved in Python. The paired ten-case GPT-OSS 120B development check missed the original gates, so verification remains disabled.
