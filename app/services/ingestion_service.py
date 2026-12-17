@@ -227,7 +227,13 @@ def ingest_document(document_id: str) -> None:
         batch_buffer: list[dict] = []
         embedder = None
 
-        page_iter = iter_pages(document.file_path)
+        def check_active():
+            try:
+                _require_processing(db, document.id)
+            finally:
+                db.rollback()  # Release the connection before waiting, rendering or running OCR.
+
+        page_iter = iter_pages(document.file_path, check_active=check_active)
         while True:
             t0 = time.perf_counter()
             try:
@@ -263,17 +269,7 @@ def ingest_document(document_id: str) -> None:
                     postgres_insert_time += bp
 
         if chunk_count == 0:
-            # The file passed pre-flight validation but yielded no chunks —
-            # this can happen with a PDF whose pages are all whitespace.
-            error_code = UploadErrorCode.NO_EXTRACTABLE_TEXT.value
-            _mark_failed(
-                db,
-                document,
-                UploadErrorCode.NO_EXTRACTABLE_TEXT,
-                "This PDF contains only scanned images. OCR is not currently supported.",
-            )
-            return
-
+            raise UploadValidationError(UploadErrorCode.NO_EXTRACTABLE_TEXT)
 
         # Flush any remaining batch
         if batch_buffer:

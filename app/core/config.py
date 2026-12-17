@@ -95,6 +95,11 @@ class Settings(BaseSettings):
     # route handler so we never create an orphaned "processing" DB row.
     MAX_UPLOAD_SIZE_MB: int = 20
     MAX_PDF_PAGES: int = 800
+    OCR_DPI: int = Field(200, ge=72, le=400)
+    OCR_MAX_PIXELS: int = Field(4_000_000, ge=100_000, le=16_000_000)
+    OCR_PAGE_TIMEOUT_SECONDS: int = Field(20, ge=1, le=120)
+    OCR_MAX_SCAN_PAGES: int = Field(100, ge=1, le=800)
+    OCR_CONCURRENCY: int = Field(1, ge=1, le=4)
 
     @property
     def max_upload_size_bytes(self) -> int:

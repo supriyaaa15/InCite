@@ -7,17 +7,22 @@ implementation instead of two copies drifting apart.
 
 import fitz  # PyMuPDF
 
+from app.utils.page_ocr import ScanReader
 
-def iter_pages(pdf_path: str):
+
+def iter_pages(pdf_path: str, *, check_active=None):
     """
     Yields non-empty pages one at a time as (page_number, page_text).
 
     This is the streaming form used by ingestion so it can process a PDF
     incrementally instead of materializing the entire page list first.
     """
+    scans = ScanReader(check_active)
     with fitz.open(pdf_path) as pdf:
         for i, page in enumerate(pdf, start=1):
             text = (page.get_text() or "").replace("\x00", "") #prevents PostgreSQL from receiving NUL characters.
+            if not text.strip():
+                text = scans.extract(page)
             if text.strip():
                 yield i, text
 

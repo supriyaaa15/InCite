@@ -94,6 +94,13 @@ Hybrid is the default. See [ADR 007](decisions/007-hybrid-retrieval-default.md) 
 
 Hybrid modes search independent vector and BM25 pools. PostgreSQL checks candidate document IDs in a batch, excludes pending or unavailable documents, and supplies the filenames used in responses and prompts. Hybrid retrieval verifies hydrated chunk IDs and fuses candidates using their original ranks. Optional `hybrid_rerank` applies a CrossEncoder to eligible candidates and falls back to RRF order on reranker failure. A failed SQL eligibility check yields no evidence. See [ADR 001](decisions/001-postgresql-document-eligibility.md), [ADR 004](decisions/004-native-chroma-vector-retrieval.md), and [ADR 006](decisions/006-remove-langchain-core.md).
 
+### Selective scanned-page OCR
+
+- Upload preflight checks PDF format, size, encryption and physical page count. The worker first tries native text on each page. On a textless page, a visible image placement covering at least 10% of the page triggers a grayscale render. An all-white or near-white raster is skipped. Other candidates go through the local English Tesseract CLI. Image bytes and recognized text travel through pipes. The original file is served unchanged.
+- The default 200 DPI targets ordinary printed text. The 4-million-pixel cap reduces resolution on larger pages, one slot per process limits simultaneous rendering and recognition, and each Tesseract uses one OpenMP thread. The 20-second subprocess timeout and 100 scan-candidate limit bound attempted recognition per document. These bounds do not limit native PDF decoding time or total queue time. Configure them with the OCR settings in the environment example.
+- During OCR, the worker releases database transactions and checks processing eligibility around expensive work. Readiness and chunk writes retain the existing deletion guards. An unreadable required scan, missing engine or language data, timeout, or exhausted page budget fails the document and invokes partial cleanup. A wholly blank PDF fails asynchronously with NO_EXTRACTABLE_TEXT.
+- OCR output enters the existing page-local chunker with the original physical page and document UUID. Evidence fingerprints describe the indexed text, which can contain recognition errors. Native-text pages bypass OCR even when they contain additional image text. Small or tiled images can fall below the selection threshold. Handwriting, tables, diagrams and layout interpretation are outside this implementation. Existing indexes need no migration or automatic reprocessing.
+
 ### Context-aware Q&A retrieval
 
 After collection and session authorization, conversational bypass and intent
@@ -252,7 +259,7 @@ New Q&A citation cards include `document_id` from the selected retrieval chunk's
 metadata. The live response and existing citation JSON use the same optional
 field, so legacy citations remain readable without migration or backfill. The
 UUID identifies the original file, and the one-based physical page comes from
-ingestion. Blank or scanned pages can advance the physical page number without
+ingestion. Blank pages can advance the physical page number without
 contributing text. The text-bearing `page_count` is unsuitable as a
 navigation bound. The reader passes the cited physical page to PDF.js and
 validates it against the parsed
@@ -382,5 +389,4 @@ Provider attempts use direct connections with a fresh HTTP client per attempt.
 
 - Eligibility is a snapshot. A request past the eligibility check can still finish during concurrent deletion. Retained history can include old citations and excerpts.
 - Cleanup assumes cooperating writers and one process per embedded store. See ADR 002 for recovery limits, including legacy artifacts with incomplete ownership data and Linux full-process crash verification.
-- Current ingestion requires extractable PDF text. OCR, table extraction, and multimodal indexing are future proposals.
 - The [historical design journal](design-decisions.md) records earlier provider, hosting, and retrieval choices. See the [engineering log](engineering-log.md) for the verification associated with each milestone.

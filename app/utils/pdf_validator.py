@@ -13,8 +13,6 @@ Two-phase approach, matching the route handler order:
 2.  validate_pdf_file(path) — authoritative, runs AFTER saving to disk.
     Uses fitz (PyMuPDF) as the single source of truth for "is this really a PDF?"
     Checks: openable, not encrypted, not empty, page count within limit.
-    Reports NO_EXTRACTABLE_TEXT when every page is image-only — but does NOT
-    reject the file as invalid; the message explains OCR isn't supported.
 
 Both functions raise UploadValidationError on failure.  The route handler
 catches that exception, deletes the saved file, and returns HTTP 422.
@@ -83,7 +81,6 @@ def validate_pdf_file(file_path: str) -> None:
     2. Not encrypted                   → PASSWORD_PROTECTED
     3. Has at least one page           → EMPTY_DOCUMENT
     4. Page count within limit         → PAGE_LIMIT_EXCEEDED
-    5. Has at least one char of text   → NO_EXTRACTABLE_TEXT  (not a hard reject)
 
     Parameters
     ----------
@@ -107,6 +104,8 @@ def validate_pdf_file(file_path: str) -> None:
     with pdf:
         # Encrypted check must come first — accessing pages on a locked doc
         # raises its own exception rather than returning useful data.
+        if not pdf.is_pdf:
+            raise UploadValidationError(UploadErrorCode.INVALID_FILE)
         if pdf.is_encrypted:
             raise UploadValidationError(UploadErrorCode.PASSWORD_PROTECTED)
 
@@ -121,19 +120,3 @@ def validate_pdf_file(file_path: str) -> None:
                 f"This PDF has {page_count} pages, which exceeds the maximum "
                 f"of {limit} pages. Please upload a shorter document.",
             )
-
-        # Count total extractable characters across all pages.
-        # We sample every page but short-circuit as soon as we find any text —
-        # the common case for valid documents is fast.
-        total_chars = 0
-        for page in pdf:
-            text = page.get_text() or ""
-            total_chars += len(text.strip())
-            if total_chars > 0:
-                break  # found text — no need to check further
-
-        if total_chars == 0:
-            # Valid PDF, but the pipeline cannot extract text from it.
-            # This is an OCR limitation, not a corrupt file — so we raise
-            # with a specific code and a friendly explanation.
-            raise UploadValidationError(UploadErrorCode.NO_EXTRACTABLE_TEXT)

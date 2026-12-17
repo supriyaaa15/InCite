@@ -999,7 +999,7 @@ def test_in_flight_chroma_batch_cannot_register_sql_chunks_after_delete(corpus, 
         assert pdf.exists() and corpus.store.get(ids=kwargs["ids"])["ids"] == kwargs["ids"]
         corpus.store.upsert(**kwargs)  # Complete the in-flight write after DELETE.
 
-    def pages(path):
+    def pages(path, *, check_active):
         yield 1, "An embedding batch written while deletion is requested."
 
     monkeypatch.setattr(ingestion_service, "get_collection_store", lambda key: SimpleNamespace(upsert=upsert))

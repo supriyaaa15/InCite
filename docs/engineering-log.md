@@ -4,6 +4,16 @@ This log records decisions, experiments, and verification as they happened.
 Test counts and deployment observations apply to the milestone where they
 appear. See the [architecture guide](architecture.md) for the current design.
 
+## Selective local OCR
+
+Previously, upload preflight rejected scan-only PDFs and a mixed document could become ready with scanned pages omitted. Structural validation now admits scans. The worker uses PyMuPDF to preserve native text and render eligible textless pages. The English Tesseract CLI runs offline and can be terminated independently on timeout. Its output follows the existing chunk, embedding and citation path. The [architecture guide](architecture.md#selective-scanned-page-ocr) describes detection, resource limits and deletion checks.
+
+The disposable Linux candidate passed six extraction and subprocess checks and five worker integration checks using PostgreSQL 16, embedded Chroma and the read-only MiniLM snapshot. Real OCR recovered the printed synthetic sentence exactly. Hybrid retrieval ranked the expected chunk first and the public citation formatter returned physical page 1 for the scan-only PDF and page 3 for the mixed PDF. Other checks covered blank pages, failure cleanup after a batch write and deletion during OCR. No provider participated. The existing Chroma telemetry warning appeared during the successful checks.
+
+Final review corrected NUL removal from OCR output so recognized text is safe to store in PostgreSQL. The focused extraction and subprocess tests include a regression check for this path.
+
+Two recognition calls took 0.55 and 0.75 seconds on the small synthetic page. Docker reported 104 MB for the OCR package layer. These observations describe this fixture and image only. Handwriting, layouts, image text on native-text pages and real-world recognition accuracy remain unverified.
+
 ## Milestones
 
 - [Ready-only retrieval and chat history](#phase-1a--ready-only-retrieval)

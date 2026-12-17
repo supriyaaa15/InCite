@@ -12,8 +12,11 @@ ENV PATH="/opt/venv/bin:$PATH" \
     EMBEDDING_OFFLINE=true \
     EMBEDDING_MODEL_DIR=/opt/incite/models
 WORKDIR /app
-
 COPY --from=dependencies /opt/venv /opt/venv
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY app/ app/
 COPY alembic.ini ./
 COPY alembic/ alembic/

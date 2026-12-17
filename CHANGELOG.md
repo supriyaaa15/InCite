@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added selective offline English OCR for newly ingested scanned PDF pages, preserving physical page citations and reporting incomplete recognition as an ingestion failure.
+
 - Simplified the internal verification contract to exact quotes resolved in Python. The paired ten-case GPT-OSS 120B development check missed the original gates, so verification remains disabled.
 
 - Save private prompt evidence fingerprints for supported structured Q&A and return the saved assistant message ID.

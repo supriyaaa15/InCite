@@ -30,7 +30,13 @@ class UploadErrorCode(str, enum.Enum):
     """PDF opened successfully but contains zero pages."""
 
     NO_EXTRACTABLE_TEXT = "NO_EXTRACTABLE_TEXT"
-    """PDF is valid but every page is an image; the current pipeline has no OCR."""
+    """No searchable pages were found during ingestion."""
+
+    OCR_UNAVAILABLE = "OCR_UNAVAILABLE"
+    OCR_TIMEOUT = "OCR_TIMEOUT"
+    OCR_LIMIT = "OCR_LIMIT"
+    OCR_FAILED = "OCR_FAILED"
+    OCR_NO_TEXT = "OCR_NO_TEXT"
 
     FILE_TOO_LARGE = "FILE_TOO_LARGE"
     """Raw file size exceeds MAX_UPLOAD_SIZE_MB."""
@@ -64,8 +70,13 @@ _USER_MESSAGES: dict[UploadErrorCode, str] = {
         "This PDF contains no pages. Please upload a document with content."
     ),
     UploadErrorCode.NO_EXTRACTABLE_TEXT: (
-        "This PDF contains only scanned images. OCR is not currently supported."
+        "This PDF contains no searchable text."
     ),
+    UploadErrorCode.OCR_UNAVAILABLE: "The local English OCR engine is unavailable.",
+    UploadErrorCode.OCR_TIMEOUT: "Text recognition timed out on a scanned page.",
+    UploadErrorCode.OCR_LIMIT: "This PDF exceeds the scanned-page processing limit.",
+    UploadErrorCode.OCR_FAILED: "A scanned page could not be processed.",
+    UploadErrorCode.OCR_NO_TEXT: "No readable text was recognized on a scanned page.",
     UploadErrorCode.FILE_TOO_LARGE: (
         "This file exceeds the maximum upload size. Please upload a smaller PDF."
     ),
