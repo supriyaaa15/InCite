@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     LLM_ATTEMPT_TIMEOUT_SECONDS: float = Field(30, gt=0, le=60)
     LLM_TOTAL_TIMEOUT_SECONDS: float = Field(45, gt=0, le=120)
     LLM_MAX_ATTEMPTS: int = Field(4, ge=1, le=8)
+    VISUAL_QA_ENABLED: bool = False
+    VISION_MODEL: str = "qwen/qwen3.8-27b"
+    VISION_TIMEOUT_SECONDS: float = Field(25, gt=0, le=45)
     VERIFICATION_ENABLED: bool = False
     VERIFICATION_MODEL: Literal["openai/gpt-oss-120b", "openai/gpt-oss-20b"] = "openai/gpt-oss-120b"
 

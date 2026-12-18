@@ -22,3 +22,7 @@ class CollectionResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class CollectionDetailResponse(CollectionResponse):
+    visual_qa_enabled: bool = False

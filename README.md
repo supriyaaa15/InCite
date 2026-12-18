@@ -315,6 +315,22 @@ incite/
 └── requirements.txt           # Pinned Python dependencies
 ```
 
+## Visual Q&A
+
+Visual Q&A is disabled by default. With `VISUAL_QA_ENABLED=true` and a
+configured vision-capable Groq model, **Ask about figures** uses hybrid text
+retrieval to locate likely PDF figures by their captions. A separately
+consented message sends the selected crop, its short caption and the
+question to Groq. You can choose a ready PDF and its physical page when
+automatic discovery misses a figure. A supported answer opens the
+original PDF on the cited page. A selected page can still be ambiguous
+or unreadable.
+
+The feature indexes no image embeddings and stores no rendered images.
+Use synthetic or approved material for external processing.
+See the [architecture guide](docs/architecture.md#text-guided-visual-qa)
+for provenance, resource limits and provider disclosure.
+
 ## Known limitations
 
 - Ingestion indexes clear bordered digital tables as labeled rows. Borderless, merged, scanned and ambiguous tables continue through ordinary extraction.

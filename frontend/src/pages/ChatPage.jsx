@@ -67,6 +67,10 @@ function ResearchWorkspace({ collectionId, token }) {
   const [chatDialog, setChatDialog] = useState(null);
   const [pendingFollowUp, setPendingFollowUp] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [figureMode, setFigureMode] = useState(false);
+  const [figureConsent, setFigureConsent] = useState(false);
+  const [figureDocument, setFigureDocument] = useState("");
+  const [figurePage, setFigurePage] = useState("");
   const drawerTrigger = useRef(null);
   const chatActionTrigger = useRef(null);
   const conversation = useRef(null);
@@ -81,6 +85,10 @@ function ResearchWorkspace({ collectionId, token }) {
   useEffect(() => {
     setPreview(null);
     pdfTrigger.current = null;
+    setFigureMode(false);
+    setFigureConsent(false);
+    setFigureDocument("");
+    setFigurePage("");
   }, [token, sessionId]);
 
   useEffect(() => {
@@ -183,9 +191,26 @@ function ResearchWorkspace({ collectionId, token }) {
     composerInput.current?.focus();
   }
 
+  const visualActive = figureMode && collection?.visual_qa_enabled === true;
+  const readyDocuments = documents?.filter((document) => document.status === "ready") ?? [];
+  const physicalPage = Number(figurePage);
+  const pageChosen = Boolean(figureDocument) && readyDocuments.some(({ id }) => id === figureDocument)
+    && Number.isSafeInteger(physicalPage) && physicalPage > 0;
+  const visualSubmitAllowed = !visualActive || (figureConsent
+    && (!figureDocument || pageChosen) && new TextEncoder().encode(draft.trim()).length <= 1000);
+
   function submitDraft() {
+    if (!canSend || !draft.trim() || !visualSubmitAllowed) return;
     setPendingFollowUp(null);
-    void send(draft.trim());
+    if (visualActive) {
+      void send(draft.trim(), {
+        consent: true,
+        ...(pageChosen ? { page: { document_id: figureDocument, page_number: physicalPage } } : {}),
+      });
+      setFigureConsent(false);
+    } else {
+      void send(draft.trim());
+    }
   }
 
   useLayoutEffect(() => {
@@ -303,6 +328,47 @@ function ResearchWorkspace({ collectionId, token }) {
               </div>
             </div>
           )}
+          {collection?.visual_qa_enabled && (
+            <div className="research-figure-controls">
+              <label>
+                <input type="checkbox" checked={visualActive} disabled={Boolean(activity)}
+                  onChange={(event) => {
+                    setFigureMode(event.target.checked);
+                    setFigureConsent(false);
+                  }} />
+                Ask about figures
+              </label>
+              {visualActive && <>
+                <div className="research-figure-page">
+                  <label>Figure PDF
+                    <select value={figureDocument} disabled={Boolean(activity)} onChange={(event) => {
+                      setFigureDocument(event.target.value);
+                      setFigurePage("");
+                      setFigureConsent(false);
+                    }}>
+                      <option value="">Find automatically</option>
+                      {readyDocuments.map(({ id, filename }) => <option key={id} value={id}>{filename}</option>)}
+                    </select>
+                  </label>
+                  {figureDocument && <label>Physical page
+                    <input type="number" min="1" step="1" value={figurePage}
+                      disabled={Boolean(activity)} onChange={(event) => {
+                        setFigurePage(event.target.value);
+                        setFigureConsent(false);
+                      }} />
+                  </label>}
+                </div>
+                <p className="research-composer-note">If automatic search cannot locate the figure, choose its PDF and physical page.</p>
+                {new TextEncoder().encode(draft.trim()).length > 1000 &&
+                  <p className="research-composer-note" role="status">Shorten the visual question to 1,000 UTF-8 bytes.</p>}
+                <label>
+                  <input type="checkbox" checked={figureConsent} disabled={Boolean(activity)}
+                    onChange={(event) => setFigureConsent(event.target.checked)} />
+                  Send the selected figure, its caption and my question to Groq for this message.
+                </label>
+              </>}
+            </div>
+          )}
           <form className="research-composer-form" aria-busy={activity === "sending"} onSubmit={(event) => {
             event.preventDefault();
             submitDraft();
@@ -322,7 +388,7 @@ function ResearchWorkspace({ collectionId, token }) {
             />
             <Button className="library-primary research-send" type="submit"
               aria-label={activity === "sending" ? "Sending message" : "Send message"}
-              title={activity === "sending" ? "Sending message" : "Send message"} disabled={!canSend || !draft.trim()}>
+              title={activity === "sending" ? "Sending message" : "Send message"} disabled={!canSend || !draft.trim() || !visualSubmitAllowed}>
               {activity === "sending" ? <span className="research-send-progress" aria-hidden="true">…</span> : (
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
                   strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

@@ -4,6 +4,62 @@ This log records decisions, experiments, and verification as they happened.
 Test counts and deployment observations apply to the milestone where they
 appear. See the [architecture guide](architecture.md) for the current design.
 
+## Text-guided visual Q&A
+
+The opt-in chat path uses hybrid text retrieval to locate PDF figure pages,
+then PyMuPDF renders a single candidate region for a dedicated vision call.
+Explicit PDF and physical-page selection covers a missing search match.
+The backend requires per-message consent and leaves the feature disabled
+by default. JSON responses can cite only the supplied figure label.
+A new version-2 record in the existing manifest column records PDF and
+crop hashes and the canonical region. It leaves the version-1 text
+verifier unchanged. See [architecture](architecture.md#text-guided-visual-qa)
+for limits, coordinates and deletion boundaries.
+
+The initial focused run passed 118 tests, covering visual PDF handling,
+Groq transport, text evidence manifests, layout and tables. Mocked HTTP
+confirmed the visual route uses the Groq Chat Completions endpoint and
+never retries a redirect, a missing model or a rate limit.
+
+The browser regression uses local synthetic responses. It checks normal
+request shape, consent gating, explicit page selection and the figure
+source card. The production build passes with the existing PDF.js
+chunk-size warning. Backend visual tests render actual synthetic PDFs and
+use temporary SQL with a mocked retrieval candidate list and mocked
+inference. The deletion tests exercise eligibility rechecks. SQLite
+does not establish PostgreSQL row-lock behavior under concurrent load.
+
+Disposable PostgreSQL validation caught a response handoff mismatch. The
+Groq SDK returned a completion envelope while the visual service expected
+its message. The adapter now unwraps the message and rejects missing or
+truncated completions. After the fix, 88 focused visual and provider tests
+passed. The disposable run also verified that a separate transaction could
+commit document deletion during a mocked provider wait. The visual result
+was suppressed and historical version-1 text evidence still resolved.
+
+A separately authorized live smoke test used three frozen synthetic
+payloads on `qwen/qwen3.8-27b`. Production ingestion, candidate selection,
+rendering, response parsing, and persistence ran with disposable PostgreSQL
+and Chroma. An isolated relay checked the exact approved request digests
+and sent each body once, at least 65 seconds apart, without retries,
+redirects, or fallback. The pacing guard paused the run before the second
+send. It resumed for the two unsent cases, preserving the first reservation.
+
+| Fixture | Live result | HTTP | Input / completion tokens | HTTP latency |
+| --- | --- | ---: | ---: | ---: |
+| Vector chart, physical page 1 | Correct value of 8, with rpm omitted from the reply | 200 | 888 / 41 | 593 ms |
+| Raster temperature graph with a distractor, physical page 2 | Correct peak month, returned as Mar | 200 | 1,905 / 41 | 657 ms |
+| Labeled-arrow technical diagram, physical page 3 | Correct direct destination, Filter | 200 | 1,657 / 35 | 469 ms |
+
+The production parser accepted all three responses. Each used the supplied
+`V1` label, cited the expected document UUID and physical page, and saved
+a version-2 manifest whose hashes matched the PDF and exact crop bytes.
+Citations were also restored from history. Raw requests, responses, and
+images remain private. The live run demonstrates reasoning on these three
+readable figures. The earlier mocked tests cover failure-handling cases.
+This small smoke test provides no estimate of overall visual accuracy,
+abstention quality, or robustness on private or complex documents.
+
 ## Docling proof of concept and table ingestion decision
 
 Docling Slim 2.159.1 ran in a disposable Python 3.11.18 environment with CPU

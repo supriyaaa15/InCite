@@ -8,7 +8,7 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.chat import ChatRequest, ChatResponse, ChatSessionRenameRequest, ChatSessionResponse, MessageResponse
-from app.services import chat_service
+from app.services import chat_service, visual_qa
 from app.services.chat_service import ChatSessionNotFoundError, ChatStorageUnavailable, SessionCollectionMismatchError
 from app.services.collection_service import CollectionNotFoundError
 from app.services.retrieval_service import RetrievalUnavailable
@@ -24,6 +24,11 @@ def send_message(
     db: Session = Depends(get_db),
 ):
     try:
+        if payload.visual is not None:
+            if not payload.message.strip() or len(payload.message.encode("utf-8")) > 1000 or "\x00" in payload.message:
+                raise HTTPException(status_code=422, detail="Use a visual question of 1 to 1,000 UTF-8 bytes.")
+            return visual_qa.send_visual_message(db, current_user.id, collection_id,
+                                                 payload.message, payload.session_id, payload.visual)
         (
             session,
             answer,
@@ -43,6 +48,10 @@ def send_message(
             message_text=payload.message,
             session_id=payload.session_id,
         )
+    except visual_qa.VisualQAUnavailable:
+        raise HTTPException(status_code=403, detail="Visual Q&A is disabled or consent was not given.") from None
+    except visual_qa.VisualQABusy:
+        raise HTTPException(status_code=503, detail="Visual Q&A is busy. Try again shortly.") from None
     except RetrievalUnavailable:
         raise HTTPException(status_code=503, detail="Document search is temporarily unavailable. Please try again later.") from None
     except ChatStorageUnavailable:

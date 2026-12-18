@@ -25,6 +25,7 @@ const sessions = [
   { id: other, collection_id: "river", title: "River observations" },
   { id: removed, collection_id: "coastal", title: "Already deleted" },
 ];
+const figureDocument = "00000000-0000-4000-8000-000000000099";
 const citation = { document_name: "Synthetic field notes.pdf", page_number: 7, excerpt: "Record the tide at noon.", score: 0.8 };
 const stored = new Map([
   [first, [{ role: "assistant", content: "The field notes discuss tides.", citations: [citation] }]],
@@ -61,8 +62,8 @@ const server = createServer(async (req, res) => {
   const collection = pathname.match(/^\/api\/collections\/(coastal|river)(?:\/(documents|chat))?$/);
   if (collection) {
     const [, id, area] = collection;
-    if (!area) return reply(200, { id, name: id });
-    if (area === "documents") return reply(200, [{ id: "pdf", filename: citation.document_name, status: "ready" }]);
+    if (!area) return reply(200, { id, name: id, visual_qa_enabled: id === "coastal" });
+    if (area === "documents") return reply(200, [{ id: figureDocument, filename: citation.document_name, status: "ready" }]);
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const payload = JSON.parse(Buffer.concat(chunks));
@@ -76,7 +77,9 @@ const server = createServer(async (req, res) => {
     const answer = {
       role: "assistant", content: providerFailed ? "The AI service is temporarily unavailable. Please try again later."
         : unavailable ? "A readable answer without attribution." : "The new answer is saved.",
-      citations: unavailable || providerFailed ? [] : [citation],
+      citations: payload.visual
+        ? [{ ...citation, kind: "figure", document_id: figureDocument, page_number: 12, score: null }]
+        : unavailable || providerFailed ? [] : [citation],
     };
     stored.set(session, [...(stored.get(session) ?? []), { role: "user", content: payload.message }, answer]);
     await delay(100);
@@ -260,7 +263,8 @@ try {
   assert.equal(historyReads.at(-1), removed);
   await navigate(other, "river");
   await contains(".research-thread", "The river level was recorded.");
-  await click('[aria-label="Delete chat: River observations"]');
+  await click('[aria-label="Actions for chat: River observations"]');
+  await click('.library-action-panel:not([hidden]) button[data-destructive="true"]');
   await wait("!!document.querySelector('dialog[open] .library-danger')", "delete confirmation");
   await click("dialog[open] .library-danger");
   await selected(null);
@@ -268,7 +272,38 @@ try {
   await navigate(other, "river");
   await contains(".research-history-error", "This chat is unavailable in this collection.");
   assert.equal(sends.length, 5);
-  console.log("Passed workspace restoration, citation subsets, missing attribution, history navigation, one create, unavailable sessions, provider session preservation, and safe API errors.");
+
+  await navigate(created);
+  await wait("!!document.querySelector('.research-figure-controls input[type=checkbox]')", "figure control ready");
+  await click(".research-figure-controls input[type=checkbox]");
+  await contains(".research-figure-controls", "to Groq for this message");
+  await evaluate(`(() => {
+    const composer = document.querySelector("textarea");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(composer, "Read the graph");
+    composer.dispatchEvent(new Event("input", { bubbles: true }));
+    const pdf = document.querySelector(".research-figure-page select");
+    pdf.value = "${figureDocument}";
+    pdf.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await wait("!!document.querySelector('.research-figure-page input[type=number]')", "physical page input");
+  await evaluate(`(() => {
+    const page = document.querySelector(".research-figure-page input");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(page, "12");
+    page.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  assert.equal(await evaluate("document.querySelector('.research-send').disabled"), true);
+  assert.equal(sends.length, 5);
+  await click(".research-figure-controls > label:last-child input");
+  await wait("!document.querySelector('.research-send').disabled", "consented figure request");
+  await click(".research-send");
+  await contains(".research-source-card", "Figure on page 12");
+  await contains(".research-source-card", "Open PDF at page 12");
+  assert.deepEqual(sends.at(-1), {
+    message: "Read the graph", session_id: created,
+    visual: { consent: true, page: { document_id: figureDocument, page_number: 12 } },
+  });
+  assert.equal(await evaluate("document.querySelector('.research-figure-controls > label:last-child input').checked"), false);
+  console.log("Passed workspace restoration, citation subsets, missing attribution, history navigation, one create, unavailable sessions, provider session preservation, safe API errors, and per-turn figure consent with a physical-page citation.");
 } finally {
   socket?.close();
   chrome.kill();

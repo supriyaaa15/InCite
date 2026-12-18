@@ -3,10 +3,11 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
-from app.schemas.collection import CollectionCreateRequest, CollectionRenameRequest, CollectionResponse
+from app.schemas.collection import CollectionCreateRequest, CollectionDetailResponse, CollectionRenameRequest, CollectionResponse
 from app.services import collection_service, deletion_service
 from app.services.collection_service import CollectionNotFoundError
 
@@ -30,14 +31,16 @@ def list_collections(
     return collection_service.list_collections(db, user_id=current_user.id)
 
 
-@router.get("/{collection_id}", response_model=CollectionResponse)
+@router.get("/{collection_id}", response_model=CollectionDetailResponse)
 def get_collection(
     collection_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     try:
-        return collection_service.get_owned_collection(db, current_user.id, collection_id)
+        collection = collection_service.get_owned_collection(db, current_user.id, collection_id)
+        return CollectionDetailResponse(id=collection.id, name=collection.name, created_at=collection.created_at,
+                                        visual_qa_enabled=settings.VISUAL_QA_ENABLED)
     except CollectionNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found")
 

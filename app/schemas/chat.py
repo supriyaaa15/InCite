@@ -1,23 +1,53 @@
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_serializer
 
 from app.models.chat import MessageRole
+
+
+class VisualPageSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: uuid.UUID
+    page_number: int = Field(ge=1, strict=True)
+
+
+class VisualQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    consent: Literal[True]
+    page: VisualPageSelection | None = None
+
+    @field_validator("consent", mode="before")
+    @classmethod
+    def require_explicit_consent(cls, value):
+        if value is not True:
+            raise ValueError("Explicit visual-processing consent is required")
+        return value
 
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
     session_id: uuid.UUID | None = None  # omit to start a new session
+    visual: VisualQuestion | None = None
 
 
 class Citation(BaseModel):
     document_name: str
     page_number: int
     excerpt: str
-    score: float
+    score: float | None = None
+    kind: Literal["figure"] | None = None
     document_id: uuid.UUID | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_citation(self, handler):
+        data = handler(self)
+        if self.kind is None:
+            data.pop("kind", None)
+        return data
 
 
 class RecommendedDocument(BaseModel):

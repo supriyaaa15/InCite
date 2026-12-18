@@ -99,10 +99,10 @@ export const api = {
   deleteDocument: (token, documentId, signal) =>
     request(`/documents/${documentId}`, { method: "DELETE", token, signal }),
 
-  sendMessage: (token, collectionId, message, sessionId, signal) =>
+  sendMessage: (token, collectionId, message, sessionId, signal, visual) =>
     request(`/collections/${collectionId}/chat`, {
       method: "POST",
-      body: { message, session_id: sessionId },
+      body: { message, session_id: sessionId, ...(visual ? { visual } : {}) },
       token,
       signal,
     }),

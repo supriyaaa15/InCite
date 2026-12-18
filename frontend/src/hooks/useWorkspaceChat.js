@@ -217,7 +217,7 @@ export default function useWorkspaceChat(token, collectionId) {
   const readyCount = documents?.filter((item) => item.status === "ready").length ?? 0;
   const canSend = Boolean(collection && readyCount && !activity && !historyLoading && !historyError);
 
-  async function send(text) {
+  async function send(text, visual) {
     if (!text || !canSend || mutation.current) return;
     const { signal } = lifetime.current;
     mutation.current = true;
@@ -226,7 +226,7 @@ export default function useWorkspaceChat(token, collectionId) {
     setDraft("");
     setMessages((current) => [...current, { role: "user", content: text }]);
     try {
-      const response = await api.sendMessage(token, collectionId, text, sessionId, signal);
+      const response = await api.sendMessage(token, collectionId, text, sessionId, signal, visual);
       if (signal.aborted) return;
       if (sessionId === null) {
         const created = { id: response.session_id, title: text.slice(0, 60) };

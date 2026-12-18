@@ -160,6 +160,61 @@ merged cells and region-level citations are outside this scope. The
 [engineering log](engineering-log.md#docling-proof-of-concept-and-table-ingestion-decision)
 records the isolated Docling comparison.
 
+### Text-guided visual Q&A
+
+The chat composer exposes Ask about figures only when the deployment
+enables it. The chat request carries a per-turn consent flag and an optional
+document UUID and one-based physical page. Normal text chat uses its
+existing route through GPT-OSS. In visual mode, hybrid text results are
+deduplicated by document and physical page. At most three candidate pages
+are inspected. A user-selected page bypasses automatic retrieval.
+
+PyMuPDF uses image placements and clustered drawing paths as candidate
+regions. Automatic selection needs an unambiguous numbered-caption match. Small
+and marginal elements, scan backgrounds and detected bordered tables
+are excluded. Explicit page selection can resolve a missing caption when
+only one readable figure region can be isolated. Ambiguous pages prompt
+the user to narrow the selection. For pages with dense labels, competing
+captions or inaccessible geometry the feature can decline. A figure crop
+preserves nearby material where possible. There is no page-wide fallback.
+
+The dedicated Groq request carries the original question, an optional
+verbatim caption line and one inline PNG. The default candidate is
+`qwen/qwen3.8-27b`. There is no automatic retry or model fallback.
+Two turns per process can render or wait on the vision provider at once. A crop is capped at 1,600 pixels per
+edge, 1.2 million total pixels and 1 MB before base64 encoding. The request
+caps the question at 1,000 UTF-8 bytes, the serialized caption at 600
+bytes and requested completion at 768 tokens. The default local wait
+deadline is 25 seconds. These are client limits. They do not bound PDF
+decoding time or guarantee that remote processing stops at timeout.
+
+The original is opened using the same ownership, readiness and safe-file
+checks as authenticated PDF delivery. Eligibility is rechecked before
+provider handoff and under deletion locks before committing citations.
+Rendering and inference hold no database transaction open. Deletion
+suppresses an in-flight finding when the source is ineligible at commit.
+Bytes already transmitted to Groq cannot be recalled. Rendered image
+bytes remain in memory for the turn and are excluded from logs and storage.
+
+The existing JSON column accepts a version-2 visual evidence manifest.
+Each record contains an ID derived from document UUID, original PDF
+SHA-256, physical page and region, with a separate SHA-256 for the exact
+encoded crop bytes sent. The region uses top-left, unrotated PyMuPDF
+CropBox-local coordinates in integer thousandths of a PDF point. Rendering
+applies the page rotation to that rectangle. A future PDF.js overlay
+would also have to map CropBox offsets and viewer rotation. The public
+figure citation includes the original filename, UUID and physical page.
+The provider may select only the request label V1. Historical version-1
+text records remain valid and the text-only verifier rejects visual
+manifests. No schema migration is needed.
+
+This is text-guided multimodal RAG. Query-time vision uses original pixels
+and avoids generating descriptions for every image at upload. Caption
+generation, CLIP or SigLIP embeddings, and ColPali or ColQwen page retrieval
+would change ingestion or indexing. They could help find uncaptioned
+figures, but are outside this pilot. Model abstention and a valid source
+label cannot guarantee correct visual reasoning.
+
 ### Selective scanned-page OCR
 
 - Upload preflight checks PDF format, size, encryption and physical page count. The worker first tries native text on each page. On a textless page, a visible image placement covering at least 10% of the page triggers a grayscale render. An all-white or near-white raster is skipped. Other candidates go through the local English Tesseract CLI. Image bytes and recognized text travel through pipes. The original file is served unchanged.

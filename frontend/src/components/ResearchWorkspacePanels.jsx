@@ -138,7 +138,8 @@ export function ResearchSources({ reply, replyNumber, onOpenPdf }) {
         <p className="research-muted">{reply ? "No sources were attached to this reply." : "Sources appear here when an answer includes retrieved passages."}</p>
       ) : (
         <>
-          <p className="research-muted">Retrieved passages associated with this reply.</p>
+          <p className="research-muted">{citations.some(({ kind }) => kind === "figure")
+            ? "Figure evidence from the original PDF." : "Retrieved passages associated with this reply."}</p>
           <ol className="research-source-list" role="list">
             {citations.map((citation, index) => (
               <li key={index}>
@@ -147,11 +148,13 @@ export function ResearchSources({ reply, replyNumber, onOpenPdf }) {
                     <span className="research-source-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
                     <span className="research-source-metadata">
                       <span className="research-source-name" title={citation.document_name}>{citation.document_name}</span>
-                      <span className="research-source-page">Page {citation.page_number}</span>
+                      <span className="research-source-page">
+                        {citation.kind === "figure" ? "Figure on page " : "Page "}{citation.page_number}
+                      </span>
                     </span>
                     <span className="research-source-chevron" aria-hidden="true" />
                   </summary>
-                  <p>{citation.excerpt}</p>
+                  {citation.excerpt && <p>{citation.excerpt}</p>}
                   {isNavigableCitation(citation) && (
                     <Button className="research-source-open" onClick={(event) => onOpenPdf(citation, event.currentTarget)}>
                       {`Open PDF at page ${citation.page_number}`}
