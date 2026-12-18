@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Highlight the original figure region when opening a visual citation in the PDF reader. Page-only navigation still works for older citations without recoverable region metadata.
+
 - Added opt-in text-guided visual Q&A for PDF figures. A consented question can send one crop to Groq and return a citation to the original PDF page. Disabled by default.
 
 - Added conservative bordered digital table extraction. Accepted tables keep each value with its column label in retrieval chunks.

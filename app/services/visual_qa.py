@@ -19,7 +19,7 @@ from app.core.observability import event
 from app.models.chat import ChatSession, Message, MessageRole
 from app.models.document import DocumentStatus
 from app.repositories import document_repository
-from app.schemas.chat import ChatResponse, VisualQuestion
+from app.schemas.chat import ChatResponse, MessageResponse, VisualQuestion
 from app.services import collection_service, retrieval_service
 from app.services.storage_service import storage_service
 from app.services.chat_service import ChatSessionNotFoundError, SessionCollectionMismatchError, get_owned_session
@@ -99,6 +99,34 @@ class VisualEvidenceManifest(BaseModel):
     version: Literal[2] = 2
     sources: tuple[VisualSource]
     selected_source_ids: tuple[Literal["V1"]] = ("V1",)
+
+
+def citation_with_region(citation: dict, manifest: VisualEvidenceManifest | None) -> dict:
+    # Never use region metadata stored independently of the manifest.
+    public = {key: value for key, value in citation.items() if key != "visual_region"}
+    if public.get("kind") != "figure" or manifest is None or len(manifest.sources) != 1:
+        return public
+    source = manifest.sources[0]
+    if (public.get("document_id"), public.get("page_number")) != (str(source.document_id), source.page_number):
+        return public
+    return {**public, "visual_region": {"visual_id": source.visual_id,
+                                        "box": source.region, "coordinates": source.coordinates}}
+
+
+def restore_citation_regions(message):
+    if not any(citation.get("kind") == "figure" for citation in message.citations or []):
+        return message
+    manifest = None
+    raw = message.evidence_manifest
+    if message.role == MessageRole.assistant and isinstance(raw, dict) and raw.get("version") == 2:
+        try:
+            manifest = VisualEvidenceManifest.model_validate_json(json.dumps(raw))
+        except (TypeError, ValueError):
+            pass  # Preserve page-only navigation for malformed historical provenance.
+    return {
+        **{field: getattr(message, field) for field in MessageResponse.model_fields if field != "citations"},
+        "citations": [citation_with_region(item, manifest) for item in message.citations],
+    }
 
 
 @dataclass(frozen=True)
@@ -266,4 +294,5 @@ def send_visual_message(db, user_id, collection_id, question, session_id, visual
     assistant_id = assistant.id
     db.commit()
     return ChatResponse(session_id=session_id, assistant_message_id=assistant_id, message=answer,
-                        reasoning="", citations=citations, confidence=confidence)
+                        reasoning="", citations=[citation_with_region(item, manifest) for item in citations],
+                        confidence=confidence)

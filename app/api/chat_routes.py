@@ -98,7 +98,8 @@ def get_session_messages(
     db: Session = Depends(get_db),
 ):
     try:
-        return chat_service.list_messages(db, current_user.id, session_id)
+        messages = chat_service.list_messages(db, current_user.id, session_id)
+        return [visual_qa.restore_citation_regions(message) for message in messages]
     except ChatSessionNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat session not found")
 

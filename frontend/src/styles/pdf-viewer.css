@@ -71,6 +71,29 @@
   overflow: auto;
   background: var(--color-background);
 }
+.pdf-viewer-output {
+  position: relative;
+  width: max-content;
+  margin-inline: auto;
+}
+.pdf-viewer-figure {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-surface);
+  pointer-events: none;
+}
+.pdf-viewer-figure span {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  padding: 0 var(--space-1);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
 .pdf-viewer-output canvas {
   display: block;
   margin-inline: auto;

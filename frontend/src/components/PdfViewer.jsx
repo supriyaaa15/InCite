@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../api/client";
+import { projectVisualBox, verifiedVisualBox, visualRegion } from "./pdfVisualRegion";
 import { Button, ErrorState, LoadingState } from "./ui";
 import "../styles/pdf-viewer.css";
 
@@ -48,7 +49,7 @@ function usePdf(token, documentId, attempt) {
         canvasMaxAreaInBytes: 32_000_000,
       });
       const document = await task.promise;
-      if (!signal.aborted) setResult({ token, documentId, attempt, document, url });
+      if (!signal.aborted) setResult({ token, documentId, attempt, document, url, pdf });
     }
 
     load().catch((error) => {
@@ -64,9 +65,10 @@ function usePdf(token, documentId, attempt) {
   return result && result.token === token && result.documentId === documentId && result.attempt === attempt ? result : null;
 }
 
-function PdfPage({ document, page, zoom }) {
+function PdfPage({ document, page, zoom, box }) {
   const viewport = useRef(null);
   const output = useRef(null);
+  const highlight = useRef(null);
   const [width, setWidth] = useState(0);
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -79,6 +81,7 @@ function PdfPage({ document, page, zoom }) {
 
   useEffect(() => {
     if (!width) return;
+    setResult(null);
     let disposed = false;
     let loadedPage;
     let task;
@@ -115,7 +118,7 @@ function PdfPage({ document, page, zoom }) {
       await task.promise;
       if (disposed) return;
       target.replaceChildren(canvas);
-      setResult({ width, zoom, attempt });
+      setResult({ width, zoom, attempt, size, view: loadedPage.view, userUnit: loadedPage.userUnit });
     }
 
     render().catch(() => {
@@ -132,6 +135,20 @@ function PdfPage({ document, page, zoom }) {
   }, [document, page, width, zoom, attempt]);
 
   const ready = result?.width === width && result.zoom === zoom && result.attempt === attempt;
+  const bounds = ready && result.size && box
+    ? projectVisualBox(box, result.view, result.userUnit, result.size) : null;
+
+  useEffect(() => {
+    if (!bounds || !highlight.current) return;
+    const container = viewport.current;
+    const area = container.getBoundingClientRect();
+    const figure = highlight.current.getBoundingClientRect();
+    const align = (start, end, edge, span) => start < edge || end > edge + span
+      ? (start + end) / 2 - edge - span / 2 : 0;
+    container.scrollBy(align(figure.left, figure.right, area.left, container.clientWidth),
+      align(figure.top, figure.bottom, area.top, container.clientHeight));
+  }, [bounds?.left, bounds?.top, bounds?.width, bounds?.height]);
+
   return (
     <div className="pdf-viewer-scroll" ref={viewport} tabIndex={0} aria-label="PDF page area">
       {!ready ? <LoadingState>Rendering page {page}…</LoadingState>
@@ -139,7 +156,13 @@ function PdfPage({ document, page, zoom }) {
           Could not render page {page}. Use Download PDF to open the original.
           <Button onClick={() => setAttempt(attempt + 1)}>Retry page</Button>
         </ErrorState>}
-      <div className="pdf-viewer-output" ref={output} />
+      <div className="pdf-viewer-output">
+        <div ref={output} />
+        {bounds && <div ref={highlight} className="pdf-viewer-figure" style={bounds}
+          role="img" aria-label="Figure region supplied to the vision model">
+          <span aria-hidden="true">Cited figure</span>
+        </div>}
+      </div>
     </div>
   );
 }
@@ -166,20 +189,46 @@ function PageInput({ page, count, onPage }) {
   );
 }
 
-function PdfReader({ document, citedPage, citationPages }) {
+function PdfReader({ document, pdf, citation, citationPages, figureCitations }) {
   const count = document.numPages;
+  const citedPage = citation.page_number;
   const initial = citedPage && citedPage <= count ? citedPage : 1;
   const [page, setPage] = useState(initial);
+  const [selected, setSelected] = useState(citation);
+  const [verification, setVerification] = useState(null);
   const [zoom, setZoom] = useState(FIT_WIDTH);
   const pages = citationPages.filter((number) => number <= count);
+  const figures = figureCitations.filter((item) => item.page_number <= count);
+  const selectedId = visualRegion(selected)?.visual_id;
+  const box = selected?.page_number === page && verification?.citation === selected
+    && verification.pdf === pdf ? verification.box : null;
+
+  useEffect(() => {
+    if (!selected || !visualRegion(selected)) return;
+    let current = true;
+    verifiedVisualBox(pdf, selected).then((verified) => {
+      if (current) setVerification({ pdf, citation: selected, box: verified });
+    }).catch(() => {}); // The PDF remains readable when the browser cannot verify a region.
+    return () => { current = false; };
+  }, [pdf, selected]);
+
+  function navigatePage(next) {
+    if (next !== page) setSelected(null);
+    setPage(next);
+  }
+
+  function navigateFigure(next) {
+    setSelected(next);
+    setPage(next.page_number);
+  }
   return (
     <>
       {citedPage > count && <ErrorState>The cited physical page {citedPage} is outside this {count}-page PDF. Showing page 1.</ErrorState>}
       <div className="pdf-viewer-toolbar">
         <div className="pdf-viewer-controls" role="group" aria-label="Page navigation">
-          <Button aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</Button>
-          <PageInput key={page} page={page} count={count} onPage={setPage} />
-          <Button aria-label="Next page" disabled={page >= count} onClick={() => setPage(page + 1)}>›</Button>
+          <Button aria-label="Previous page" disabled={page <= 1} onClick={() => navigatePage(page - 1)}>‹</Button>
+          <PageInput key={page} page={page} count={count} onPage={navigatePage} />
+          <Button aria-label="Next page" disabled={page >= count} onClick={() => navigatePage(page + 1)}>›</Button>
         </div>
         <div className="pdf-viewer-controls" role="group" aria-label="PDF zoom">
           <Button aria-label="Zoom out" disabled={zoom === 0} onClick={() => setZoom(zoom - 1)}>−</Button>
@@ -188,18 +237,29 @@ function PdfReader({ document, citedPage, citationPages }) {
           <span role="status">{Math.round(ZOOM_LEVELS[zoom] * 100)}%</span>
         </div>
         {pages.length > 1 && <label className="pdf-viewer-controls">Cited page
-          <select value={pages.includes(page) ? page : ""} onChange={(event) => setPage(Number(event.target.value))}>
+          <select value={pages.includes(page) ? page : ""} onChange={(event) => navigatePage(Number(event.target.value))}>
             <option value="" disabled>Select a page</option>
             {pages.map((number) => <option key={number} value={number}>{number}</option>)}
           </select>
         </label>}
+        {figures.length > 1 ? <label className="pdf-viewer-controls">Cited figure
+          <select value={selectedId ?? ""} onChange={(event) => {
+            const next = figures.find((item) => item.visual_region.visual_id === event.target.value);
+            if (next) navigateFigure(next);
+          }}>
+            <option value="" disabled>Select a figure</option>
+            {figures.map((item, index) => <option key={item.visual_region.visual_id} value={item.visual_region.visual_id}>
+              Figure {index + 1} · page {item.page_number}
+            </option>)}
+          </select>
+        </label> : figures.length === 1 && <Button onClick={() => navigateFigure(figures[0])}>Show cited figure</Button>}
       </div>
-      <PdfPage key={page} document={document} page={page} zoom={ZOOM_LEVELS[zoom]} />
+      <PdfPage key={page} document={document} page={page} zoom={ZOOM_LEVELS[zoom]} box={box} />
     </>
   );
 }
 
-export function PdfViewerDialog({ token, documentId, filename, page, navigation, citationPages = [], onClose }) {
+export function PdfViewerDialog({ token, documentId, filename, page, citation = { page_number: page }, navigation, citationPages = [], figureCitations = [], onClose }) {
   const dialog = useRef(null);
   const headingId = useId();
   const [expanded, setExpanded] = useState(false);
@@ -236,7 +296,8 @@ export function PdfViewerDialog({ token, documentId, filename, page, navigation,
             <Button onClick={() => setAttempt(attempt + 1)}>Retry PDF</Button>
           </ErrorState>
           : !result?.document ? <LoadingState>Loading PDF…</LoadingState>
-          : <PdfReader key={navigation} document={result.document} citedPage={page} citationPages={citationPages} />}
+          : <PdfReader key={navigation} document={result.document} pdf={result.pdf} citation={citation}
+            citationPages={citationPages} figureCitations={figureCitations} />}
       </section>
     </dialog>
   );

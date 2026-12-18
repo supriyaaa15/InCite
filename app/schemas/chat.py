@@ -34,12 +34,19 @@ class ChatRequest(BaseModel):
     visual: VisualQuestion | None = None
 
 
+class VisualCitationRegion(BaseModel):
+    visual_id: str
+    box: tuple[int, int, int, int]
+    coordinates: Literal["pymupdf-unrotated-cropbox-millipoints-v1"]
+
+
 class Citation(BaseModel):
     document_name: str
     page_number: int
     excerpt: str
     score: float | None = None
     kind: Literal["figure"] | None = None
+    visual_region: VisualCitationRegion | None = None
     document_id: uuid.UUID | None = None
 
     @model_serializer(mode="wrap")
@@ -47,6 +54,8 @@ class Citation(BaseModel):
         data = handler(self)
         if self.kind is None:
             data.pop("kind", None)
+        if self.kind != "figure" or self.visual_region is None:
+            data.pop("visual_region", None)
         return data
 
 

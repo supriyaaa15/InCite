@@ -4,6 +4,33 @@ This log records decisions, experiments, and verification as they happened.
 Test counts and deployment observations apply to the milestone where they
 appear. See the [architecture guide](architecture.md) for the current design.
 
+## Region-level visual citations
+
+The reader now highlights the original rectangle sent to the vision model.
+The server derives it from the existing version-2 manifest for live answers
+and saved history. It projects only the figure ID, rectangle and coordinate
+convention alongside the existing document and physical-page fields. The
+browser verifies that ID against the authenticated PDF bytes before drawing
+the overlay. Missing, malformed and mismatched regions preserve page-level
+navigation. Neither the PDF nor historical database records are modified.
+
+The overlay uses CSS pixels from the PDF.js viewport, keeping the output
+independent of the canvas backing-buffer resolution. See the [coordinate
+and lifecycle notes](architecture.md#region-level-visual-citations). The
+highlight establishes which figure region was sent. It does not verify
+claims in the answer.
+
+The focused visual Q&A and provenance run passed 40 tests. Headless
+Chrome rendered synthetic vector and raster figures in PDF.js and compared
+all four overlay edges with canvas pixels within two CSS pixels. The checks
+covered a blank leading page, same-page figure switching, a rotated
+non-default CropBox with UserUnit scaling, zoom, fit width, fullscreen,
+a 390 px viewport, rapid navigation, restored sources and draft preservation.
+Invalid bounds, an invalid ID, changed PDF bytes and text citations stayed
+page-only. The production build passed with the existing lazy PDF.js
+chunk-size warning. Physical mobile browsers and assistive technologies
+were outside this check.
+
 ## Text-guided visual Q&A
 
 The opt-in chat path uses hybrid text retrieval to locate PDF figure pages,

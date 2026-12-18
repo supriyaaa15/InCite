@@ -5,6 +5,7 @@ import useWorkspaceChat from "../hooks/useWorkspaceChat";
 import useWorkspacePanels from "../hooks/useWorkspacePanels";
 import CollectionDialog from "../components/CollectionDialog";
 import { isNavigableCitation, PdfViewerDialog } from "../components/PdfViewer";
+import { visualRegion } from "../components/pdfVisualRegion";
 import { ResearchNavigation, ResearchSources, WorkspacePanel } from "../components/ResearchWorkspacePanels";
 import ThemeControl from "../components/ThemeControl";
 import WorkspaceMessage from "../components/WorkspaceMessage";
@@ -224,7 +225,7 @@ function ResearchWorkspace({ collectionId, token }) {
 
   const navigationOpen = desktop ? showNavigation : drawer === "navigation";
   const sourcesOpen = desktop ? showSources : drawer === "sources";
-  const activePreview = sourcesOpen && preview && preview.token === token && preview.sessionId === sessionId ? preview : null;
+  const activePreview = preview && preview.token === token && preview.sessionId === sessionId ? preview : null;
   const chatTitle = sessions?.find((session) => session.id === sessionId)?.title
     || (sessionId ? "Untitled chat" : "New chat");
   const sourceReply = messages[sourceIndex];
@@ -409,7 +410,11 @@ function ResearchWorkspace({ collectionId, token }) {
       </WorkspacePanel>
       {activePreview && <PdfViewerDialog key={activePreview.citation.document_id}
         token={token} documentId={activePreview.citation.document_id}
-        filename={activePreview.citation.document_name} page={activePreview.citation.page_number}
+        filename={activePreview.citation.document_name} citation={activePreview.citation}
+        figureCitations={[...new Map((sourceReply?.citations ?? [])
+          .filter((citation) => citation.document_id === activePreview.citation.document_id
+            && isNavigableCitation(citation) && visualRegion(citation))
+          .map((citation) => [citation.visual_region.visual_id, citation])).values()]}
         navigation={activePreview.navigation} onClose={closePdf}
         citationPages={[...new Set((sourceReply?.citations ?? [])
           .filter((citation) => citation.document_id === activePreview.citation.document_id && isNavigableCitation(citation))

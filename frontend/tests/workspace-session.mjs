@@ -3,8 +3,9 @@
 // Requires Node with WebSocket and a local Chrome (or set CHROME_PATH).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
@@ -32,15 +33,68 @@ const stored = new Map([
   [second, [{ role: "assistant", content: "The tide schedule is attached.", citations: [] }]],
   [other, [{ role: "assistant", content: "The river level was recorded.", citations: [] }]],
 ]);
+// The colored rectangles are independent pixel references for the real PDF.js canvas.
+function figurePdf() {
+  const stream = (content) => "<< /Length " + Buffer.byteLength(content) + " >>\nstream\n" + content + "\nendstream";
+  const pages = "/Parent 2 0 R /Type /Page /MediaBox [0 0 400 800] /CropBox [30 50 330 750]";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+    "<< " + pages + " /Contents 6 0 R >>",
+    "<< " + pages + " /Contents 7 0 R >>",
+    "<< " + pages + " /Rotate 90 /UserUnit 1.5 /Contents 8 0 R >>",
+    stream(""),
+    stream("1 0 0 rg 90 230 105 64 re f 0 0 1 rg 200 100 65 45 re f"),
+    stream("q 105 0 0 64 90 230 cm BI /W 2 /H 2 /CS /RGB /BPC 8 /F /AHx ID 00FF0000FF0000FF0000FF00> EI Q"),
+  ];
+  let pdf = "%PDF-1.7\n";
+  const offsets = objects.map((object, index) => {
+    const offset = Buffer.byteLength(pdf);
+    pdf += (index + 1) + " 0 obj\n" + object + "\nendobj\n";
+    return offset;
+  });
+  const xref = Buffer.byteLength(pdf);
+  pdf += "xref\n0 " + (objects.length + 1) + "\n0000000000 65535 f \n";
+  for (const offset of offsets) pdf += String(offset).padStart(10, "0") + " 00000 n \n";
+  return Buffer.from(pdf + "trailer\n<< /Size " + (objects.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n");
+}
+const figureBytes = figurePdf();
+const digest = (data) => createHash("sha256").update(data).digest("hex");
+const figureDigest = digest(figureBytes);
+function visualCitation(page, bounds, extra = {}) {
+  const box = bounds.map((coordinate) => coordinate * 1000);
+  return {
+    ...citation, kind: "figure", score: null, document_id: figureDocument, page_number: page,
+    visual_region: { coordinates: "pymupdf-unrotated-cropbox-millipoints-v1", box,
+      visual_id: "figure-v1-" + digest(JSON.stringify([figureDocument, figureDigest, page, box])) },
+    ...extra,
+  };
+}
+const red = visualCitation(2, [60, 456, 165, 520]);
+const blue = visualCitation(2, [170, 605, 235, 650]);
+const green = visualCitation(3, [90, 684, 247.5, 780]);
+const outOfBounds = visualCitation(2, [400, 456, 515, 520]);
+const mismatched = visualCitation(2, [60, 456, 165, 520], {
+  visual_region: { ...red.visual_region, visual_id: "figure-v1-" + "0".repeat(64) },
+});
+const pageOnly = { ...citation, page_number: 2, document_id: figureDocument };
+let pdfReads = 0;
+let pdfBytes = figureBytes;
+
 const historyReads = [];
 const sends = [];
 const reference = "12345678123456781234567812345678";
 let listReads = 0;
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css" };
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, "http://127.0.0.1");
   const reply = (status, body) => res.writeHead(status, { "Content-Type": "application/json", "X-Request-ID": reference }).end(JSON.stringify(body));
   if (pathname === "/api/auth/me") return reply(200, { email: "synthetic@example.test" });
+  if (pathname === "/api/documents/" + figureDocument + "/content") {
+    if (req.headers.authorization !== "Bearer synthetic-token") return reply(401, {});
+    pdfReads++;
+    return res.writeHead(200, { "Content-Type": "application/pdf" }).end(pdfBytes);
+  }
   if (pathname === "/api/collections") return reply(200, []);
   if (pathname === "/api/sessions") {
     listReads++;
@@ -137,8 +191,15 @@ try {
       socket.send(JSON.stringify({ id, method, params }));
     });
   }
+  const browserErrors = [];
   socket.addEventListener("message", ({ data }) => {
     const message = JSON.parse(data);
+    if (message.method === "Runtime.exceptionThrown") {
+      browserErrors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+    }
+    if (message.method === "Runtime.consoleAPICalled" && message.params.type === "error") {
+      browserErrors.push(message.params.args.map((item) => item.description ?? item.value).join(" "));
+    }
     if (message.method === "Fetch.requestPaused") {
       const { requestId, request } = message.params;
       const allowed = request.url.startsWith(origin + "/");
@@ -166,6 +227,7 @@ try {
   const contains = (selector, value) => wait(
     "document.querySelector(" + JSON.stringify(selector) + ")?.textContent.includes(" + JSON.stringify(value) + ")", value,
   );
+  await command("Runtime.enable");
   await command("Page.enable");
   await command("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   await command("Page.addScriptToEvaluateOnNewDocument", { source: "localStorage.setItem('incite_token','synthetic-token');" });
@@ -303,6 +365,111 @@ try {
     visual: { consent: true, page: { document_id: figureDocument, page_number: 12 } },
   });
   assert.equal(await evaluate("document.querySelector('.research-figure-controls > label:last-child input').checked"), false);
+  stored.get(created).push({ role: "assistant", content: "Saved figure references.",
+    citations: [red, blue, green, outOfBounds, mismatched, pageOnly] });
+  await command("Page.reload");
+  await contains(".research-thread", "Saved figure references.");
+  await command("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1.75, mobile: false });
+
+  async function openSource(index) {
+    await wait("document.querySelectorAll('.research-source-open').length === 6", "restored source actions");
+    await evaluate("document.querySelectorAll('.research-source-open')[" + index + "].click()");
+    try {
+      await wait("!!document.querySelector('.pdf-viewer-output canvas')", "rendered PDF");
+    } catch (error) {
+      const viewer = await evaluate("document.querySelector('.pdf-viewer')?.innerText");
+      throw new Error("Synthetic PDF did not render. Requests: " + pdfReads + ". Viewer: " + viewer + ". Browser: " + browserErrors.join(" | "), { cause: error });
+    }
+  }
+  function checkGeometry(channel) {
+    const canvas = document.querySelector(".pdf-viewer-output canvas");
+    const highlight = document.querySelector(".pdf-viewer-figure");
+    if (!canvas || !highlight) return false;
+    const { width, height } = canvas;
+    const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
+    let left = width, right = 0, top = height, bottom = 0;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (data[i + channel] > 210 && data[i + ((channel + 1) % 3)] < 45 && data[i + ((channel + 2) % 3)] < 45) {
+        left = Math.min(left, x); right = Math.max(right, x + 1);
+        top = Math.min(top, y); bottom = Math.max(bottom, y + 1);
+      }
+    }
+    if (left >= right || top >= bottom) return false;
+    const rect = canvas.getBoundingClientRect();
+    const edge = highlight.getBoundingClientRect();
+    return [
+      edge.left - rect.left - left * rect.width / width,
+      edge.right - rect.left - right * rect.width / width,
+      edge.top - rect.top - top * rect.height / height,
+      edge.bottom - rect.top - bottom * rect.height / height,
+    ].every((delta) => Math.abs(delta) < 2);
+  }
+  const geometry = (channel, label) => wait("(" + checkGeometry.toString() + ")(" + channel + ")", label);
+  function switchFigure(id) {
+    const select = [...document.querySelectorAll(".pdf-viewer-toolbar select")]
+      .find((element) => element.closest("label").textContent.startsWith("Cited figure"));
+    select.value = id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  const chooseFigure = (item) => evaluate("(" + switchFigure.toString() + ")(" + JSON.stringify(item.visual_region.visual_id) + ")");
+  function enterDraft() {
+    const input = document.querySelector("textarea");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, "Unsent figure draft");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const clickReaderButton = (text) => evaluate("[...document.querySelectorAll('.pdf-viewer button')]"
+    + ".find(x => x.textContent.trim() === " + JSON.stringify(text) + ").click()");
+  await evaluate("(" + enterDraft.toString() + ")()");
+  await openSource(0);
+  await geometry(0, "vector crop aligns with pixels");
+  assert.equal(await evaluate("document.querySelector('.pdf-viewer-scroll').scrollTop > 0"), true);
+  await click('[aria-label="Zoom in"]');
+  await geometry(0, "zoomed vector alignment");
+  await clickReaderButton("Full screen");
+  await geometry(0, "fullscreen alignment");
+  await clickReaderButton("Fit width");
+  await geometry(0, "fit-width alignment");
+  await chooseFigure(blue);
+  await geometry(2, "second figure on the same page");
+  await chooseFigure(green);
+  await geometry(1, "rotated CropBox raster alignment with UserUnit");
+  await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 740, deviceScaleFactor: 2, mobile: false });
+  await geometry(1, "390 px resize alignment");
+  if (process.env.INCITE_PDF_SCREENSHOT) {
+    const screenshot = await command("Page.captureScreenshot", { format: "png" });
+    await writeFile(process.env.INCITE_PDF_SCREENSHOT, Buffer.from(screenshot.data, "base64"));
+  }
+  await chooseFigure(red);
+  await chooseFigure(green);
+  await chooseFigure(blue);
+  await geometry(2, "latest rapid switch wins");
+  await click('[aria-label="Previous page"]');
+  await wait("!!document.querySelector('canvas[aria-label=\"Physical PDF page 1\"]')", "blank physical page");
+  assert.equal(await evaluate("!!document.querySelector('.pdf-viewer-figure')"), false);
+  await chooseFigure(red);
+  await geometry(0, "reselect restores highlight");
+  assert.equal(pdfReads, 1);
+  for (const invalid of [outOfBounds, mismatched]) {
+    await chooseFigure(invalid);
+    await delay(200);
+    assert.equal(await evaluate("!!document.querySelector('.pdf-viewer-figure')"), false);
+    await chooseFigure(red);
+    await geometry(0, "restore after invalid region");
+  }
+  await command("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await clickReaderButton("Close PDF");
+  await wait("!document.querySelector('.pdf-viewer-dialog')", "dialog closed");
+  assert.equal(await evaluate("document.querySelector('textarea').value"), "Unsent figure draft");
+  await openSource(5);
+  assert.equal(await evaluate("!!document.querySelector('.pdf-viewer-figure')"), false);
+  await clickReaderButton("Close PDF");
+  await wait("!document.querySelector('.pdf-viewer-dialog')", "page-only dialog closed");
+  pdfBytes = Buffer.concat([figureBytes, Buffer.from("\n% replaced PDF bytes\n")]);
+  await openSource(0);
+  await delay(250);
+  assert.equal(await evaluate("!!document.querySelector('.pdf-viewer-figure')"), false);
+  console.log("Passed real PDF.js figure geometry, history, page fallback, zoom, resize, fullscreen, and byte-identity checks.");
   console.log("Passed workspace restoration, citation subsets, missing attribution, history navigation, one create, unavailable sessions, provider session preservation, safe API errors, and per-turn figure consent with a physical-page citation.");
 } finally {
   socket?.close();

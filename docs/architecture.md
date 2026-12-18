@@ -156,9 +156,40 @@ Only new ingestion uses this path. The worker keeps the same physical page
 numbers, document UUIDs, canonical chunk ID format, evidence manifests and
 citation interfaces. Scanned tables still enter through plain-text OCR when
 eligible. Tables across pages, borderless tables, structural headers in
-merged cells and region-level citations are outside this scope. The
+merged cells and table-region citations are outside this scope. The
 [engineering log](engineering-log.md#docling-proof-of-concept-and-table-ingestion-decision)
 records the isolated Docling comparison.
+
+### Region-level visual citations
+
+New visual answers and restored visual replies use the same projection of
+the validated version-2 evidence manifest. The projection matches the
+citation's document UUID and physical page and supplies only the figure ID,
+rectangle and coordinate convention. The raw manifest and both content
+hashes stay private. A version-2 message saved before this feature can show
+its original region without a backfill. Text citations and figures with
+missing or unusable provenance retain page-level navigation.
+
+The PDF reader fetches the document through the existing authorized content
+endpoint. The browser hashes those exact bytes locally and recomputes the
+figure ID using the PDF hash, UUID, physical page and stored rectangle. The
+overlay is omitted when the figure ID fails to match or the browser lacks
+Web Crypto. Moving between figures in an open document reuses the loaded PDF.
+Closing the reader releases its resources, and reopening fetches the PDF
+again through the authorization checks.
+
+Stored rectangles are in thousandths of a point measured from the top-left
+of the unrotated PyMuPDF CropBox. The reader removes the PDF UserUnit factor,
+adds the CropBox origin and flips the vertical axis into PDF coordinates.
+PDF.js then applies its viewport rotation and scale. The overlay uses the
+canvas's CSS dimensions, independent of its device-pixel backing buffer.
+It scrolls the figure into view when needed, updates after rendering at a
+new zoom or size, and clears when the reader leaves the cited page. An
+obsolete render or verification cannot attach a stale overlay.
+
+The highlight marks the figure region supplied to the vision model. It
+does not identify which pixels support a particular claim or verify an
+answer's factual correctness.
 
 ### Text-guided visual Q&A
 
@@ -200,10 +231,9 @@ The existing JSON column accepts a version-2 visual evidence manifest.
 Each record contains an ID derived from document UUID, original PDF
 SHA-256, physical page and region, with a separate SHA-256 for the exact
 encoded crop bytes sent. The region uses top-left, unrotated PyMuPDF
-CropBox-local coordinates in integer thousandths of a PDF point. Rendering
-applies the page rotation to that rectangle. A future PDF.js overlay
-would also have to map CropBox offsets and viewer rotation. The public
-figure citation includes the original filename, UUID and physical page.
+CropBox-local coordinates in integer thousandths of a point. Rendering
+applies the page rotation to that rectangle. The figure citation projects
+the region as described under [Region-level visual citations](#region-level-visual-citations).
 The provider may select only the request label V1. Historical version-1
 text records remain valid and the text-only verifier rejects visual
 manifests. No schema migration is needed.

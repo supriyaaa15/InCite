@@ -322,9 +322,10 @@ configured vision-capable Groq model, **Ask about figures** uses hybrid text
 retrieval to locate likely PDF figures by their captions. A separately
 consented message sends the selected crop, its short caption and the
 question to Groq. You can choose a ready PDF and its physical page when
-automatic discovery misses a figure. A supported answer opens the
-original PDF on the cited page. A selected page can still be ambiguous
-or unreadable.
+automatic discovery misses a figure. Open a figure citation to jump to the
+cited physical page and highlight the region that was sent to the model.
+The reader uses page-only navigation when it cannot verify the region
+against the opened PDF. A selected page can still be ambiguous or unreadable.
 
 The feature indexes no image embeddings and stores no rendered images.
 Use synthetic or approved material for external processing.

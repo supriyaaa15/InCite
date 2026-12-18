@@ -189,6 +189,11 @@ def test_retrieved_figure_persists_manifest_and_restores_citation(workspace, mon
         manifest = db.get(Message, UUID(result["assistant_message_id"])).evidence_manifest
         source = visual_qa.VisualEvidenceManifest.model_validate_json(json.dumps(manifest)).sources[0]
         assert source.image_sha256 == sha256(image).hexdigest()
+        assert citation["visual_region"] == {
+            "visual_id": source.visual_id, "box": list(source.region), "coordinates": source.coordinates,
+        }
+        assert "visual_region" not in db.get(Message, UUID(result["assistant_message_id"])).citations[0]
+        assert "document_sha256" not in response.text and "image_sha256" not in response.text
         assert source.document_sha256 == sha256(workspace.original).hexdigest()
         with pytest.raises(ValidationError):
             visual_qa.VisualSource.model_validate({**source.model_dump(), "visual_id": "forged"})
@@ -196,6 +201,30 @@ def test_retrieved_figure_persists_manifest_and_restores_citation(workspace, mon
             EvidenceManifest.model_validate(manifest)
     history = workspace.client.get(f"/sessions/{result['session_id']}/messages").json()
     assert history[-1]["citations"] == [citation]
+
+
+@pytest.mark.parametrize("change", ["missing", "wrong_page", "bad_coordinates", "tampered_id"])
+def test_invalid_historical_region_leaves_page_citation(workspace, change):
+    result = post(workspace).json()
+    with Session(workspace.engine) as db:
+        message = db.get(Message, UUID(result["assistant_message_id"]))
+        raw = json.loads(json.dumps(message.evidence_manifest))
+        if change == "missing":
+            raw = None
+        elif change == "wrong_page":
+            message.citations = [{**message.citations[0], "page_number": 1}]
+        elif change == "bad_coordinates":
+            raw["sources"][0]["coordinates"] = "future"
+        else:
+            raw["sources"][0]["visual_id"] = "untrusted"
+        message.evidence_manifest = raw
+        db.commit()
+
+    response = workspace.client.get(f"/sessions/{result['session_id']}/messages")
+    assert response.status_code == 200
+    [citation] = response.json()[-1]["citations"]
+    assert citation["kind"] == "figure" and "visual_region" not in citation
+    assert citation["document_id"] == str(workspace.document)
 
 
 def test_consent_disabled_and_ownership(workspace, monkeypatch):
