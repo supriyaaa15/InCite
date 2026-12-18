@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Restored access to saved conversations with missing citation excerpts. Sources keep their original metadata and show that an excerpt is unavailable.
+- Added rollout mount verification that compares Windows bind identities and preserves redacted candidate diagnostics before rollback.
+
 - Highlight the original figure region when opening a visual citation in the PDF reader. Page-only navigation still works for older citations without recoverable region metadata.
 
 - Added opt-in text-guided visual Q&A for PDF figures. A consented question can send one crop to Groq and return a citation to the original PDF page. Disabled by default.

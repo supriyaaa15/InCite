@@ -27,6 +27,7 @@ from app.core.deps import get_current_user
 from app.core.llm import GroqProvider, StructuredResponseError
 from app.models import Base, ChatSession, Collection, Document, Message, User
 from app.models.document import DocumentStatus
+from app.schemas.chat import ChatResponse, HistoricalCitation
 from app.services import visual_qa
 from app.services.evidence_provenance import EvidenceManifest
 from app.utils.visual_pdf import inspect_figures
@@ -225,6 +226,47 @@ def test_invalid_historical_region_leaves_page_citation(workspace, change):
     [citation] = response.json()[-1]["citations"]
     assert citation["kind"] == "figure" and "visual_region" not in citation
     assert citation["document_id"] == str(workspace.document)
+
+
+def test_mixed_historical_citations_restore_without_backfill(workspace):
+    result = post(workspace).json()
+    assistant_id = UUID(result["assistant_message_id"])
+    legacy = {"document_id": str(workspace.document), "document_name": "synthetic.pdf",
+              "page_number": 1, "score": 0.8}
+    ordinary = {**legacy, "excerpt": "Synthetic research evidence."}
+    with Session(workspace.engine) as db:
+        message = db.get(Message, assistant_id)
+        stored = [legacy, ordinary, *message.citations]
+        original_manifest = message.evidence_manifest
+        message.citations = stored
+        db.commit()
+
+    path = f"/sessions/{result['session_id']}/messages"
+    response = workspace.client.get(path)
+    assert response.status_code == 200
+    assert response.json()[-1]["citations"] == [{**legacy, "excerpt": None}, ordinary, *result["citations"]]
+    with Session(workspace.engine) as db:
+        message = db.get(Message, assistant_id)
+        assert message.citations == stored and message.evidence_manifest == original_manifest
+    workspace.actor.id = workspace.foreign
+    assert workspace.client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize("excerpt", [None, ["not a string"]])
+def test_new_answer_requires_a_text_excerpt(excerpt):
+    citation = {"document_name": "synthetic.pdf", "page_number": 2, "score": 0.5}
+    fields = {"session_id": uuid4(), "message": "Supported", "reasoning": ""}
+    assert ChatResponse(**fields, citations=[{**citation, "excerpt": "Exact source text"}]).citations[0].excerpt
+    with pytest.raises(ValidationError):
+        ChatResponse(**fields, citations=[citation])
+    with pytest.raises(ValidationError):
+        ChatResponse(**fields, citations=[{**citation, "excerpt": excerpt}])
+
+
+@pytest.mark.parametrize("invalid", [{"document_id": "untrusted"}, {"page_number": "unknown"}, {"excerpt": [1]}])
+def test_history_rejects_invalid_citation_metadata(invalid):
+    with pytest.raises(ValidationError):
+        HistoricalCitation.model_validate({"document_name": "synthetic.pdf", "page_number": 2, **invalid})
 
 
 def test_consent_disabled_and_ownership(workspace, monkeypatch):

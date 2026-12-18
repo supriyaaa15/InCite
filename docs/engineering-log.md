@@ -4,6 +4,58 @@ This log records decisions, experiments, and verification as they happened.
 Test counts and deployment observations apply to the milestone where they
 appear. See the [architecture guide](architecture.md) for the current design.
 
+## Release 3 rollout blockers
+
+A fresh coordinated recovery point on the separate recovery drive passed
+a disposable PostgreSQL restore, row-fingerprint comparison, upload and
+Chroma checksums, and Chroma and FTS integrity checks in the deployment
+runtime. The live database advanced from `e5f6a7b8c9d0` to
+`f6a7b8c9d0e1`. Existing record counts and fingerprints matched, and the
+new evidence-manifest column was nullable. The later container identity
+check stopped rollout. An image-only rollback restored Release 2 and all
+three health endpoints without changing the PostgreSQL container or
+downgrading the database. The measured maintenance window was 142.8 seconds.
+
+Docker events confirm the approved Release 3 image started, Chroma used
+the expected writable named volume, and the expected model volume was
+read-only. Docker does not retain the uploads bind in its named-volume
+events. The removed candidate was never fully inspected into the recovery
+journal. The exact failing field remains unconfirmed. An unstarted probe
+using the original Compose file chain matched the previous raw mount
+comparison, including ordering-independent equality, and Windows identified
+the uploads bind as the intended host directory. The probe also matched
+mount modes and propagation. This confirms the reproducible configuration
+without assuming the failed deployment was a false positive.
+
+The old check reported image and mount differences as one error and
+compared host paths as raw strings. The rollout verifier compares verified
+host bind identities, handles recognized Docker Desktop Windows path
+representations, and still checks destination, mount type, volume identity,
+daemon source, access mode, propagation and relevant options. It saves the
+candidate's mount inspection and allowlisted diagnostics before a failed
+container can be removed. Verify the created container before starting it,
+then check the running container and capture any failure before rollback.
+See the [rollout procedure](docker-engineering-guide.md#10-safe-rebuild-rollout-and-rollback).
+
+Release 2 also returned HTTP 500 for one saved conversation. History
+response validation required `citations.*.excerpt` for every item, and
+30 citations in that conversation lacked the field. The record
+fingerprints showed that the rollout had not changed the saved messages.
+History now serializes missing excerpts as null and the Sources panel
+says the excerpt is unavailable. Document IDs, physical pages, and
+available text are preserved, as are both manifest versions. New answer
+responses still require a string excerpt. No historical data was updated.
+
+The 46 focused history, visual Q&A and provenance tests exercised mixed
+history through the authenticated route,
+preserved both manifest versions, and rejected invalid metadata and new
+citations without an excerpt. Chrome verified the unavailable-excerpt
+notice and opened the original page in the real PDF.js reader. The
+production frontend build passed, with the existing lazy PDF.js warning.
+The verifier accepted the unstarted Release 3 Compose probe. Its 14
+regression tests cover equivalent Windows paths, reordered mounts, changed
+sources and access modes, and redacted evidence capture on failure.
+
 ## Region-level visual citations
 
 The reader now highlights the original rectangle sent to the vision model.

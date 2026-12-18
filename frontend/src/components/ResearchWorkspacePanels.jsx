@@ -154,7 +154,8 @@ export function ResearchSources({ reply, replyNumber, onOpenPdf }) {
                     </span>
                     <span className="research-source-chevron" aria-hidden="true" />
                   </summary>
-                  {citation.excerpt && <p>{citation.excerpt}</p>}
+                  {citation.excerpt ? <p>{citation.excerpt}</p>
+                    : (citation.excerpt == null || !citation.kind) && <p className="research-muted">Excerpt unavailable.</p>}
                   {isNavigableCitation(citation) && (
                     <Button className="research-source-open" onClick={(event) => onOpenPdf(citation, event.currentTarget)}>
                       {`Open PDF at page ${citation.page_number}`}

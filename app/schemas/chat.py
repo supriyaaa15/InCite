@@ -59,6 +59,11 @@ class Citation(BaseModel):
         return data
 
 
+class HistoricalCitation(Citation):
+    # Some saved citations predate persisted display excerpts.
+    excerpt: str | None = None
+
+
 class RecommendedDocument(BaseModel):
     document_name: str
     rank: int                # 1 = best match for the user's goal
@@ -109,7 +114,7 @@ class MessageResponse(BaseModel):
     id: uuid.UUID
     role: MessageRole
     content: str
-    citations: list[Citation] | None
+    citations: list[HistoricalCitation] | None
     recommended_documents: list[RecommendedDocument] | None = None
     comparison_sections: list[ComparisonSection] | None = None
     created_at: datetime

@@ -199,6 +199,31 @@ docker compose -f docker-compose.yml -f compose.image.yaml ps app db
 
 `--no-deps` scopes the operation to the app. `--no-build` and `--pull never` use the selected local image. `--force-recreate` replaces the app container even if Compose would otherwise reuse it. An app-only recreation has a brief interruption unless the deployment platform supplies a separate rollout strategy. [Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/)
 
+**Release mount verification.** The [rollout mount verifier](../scripts/verify_rollout_mounts.py)
+records the original container before replacement. For the next Release 3
+attempt, create only the app with the approved image and override using
+`docker compose up --no-start --no-deps --no-build --pull never --force-recreate app`.
+Inspect the created container before starting it. Pass the recorded baseline,
+the required image ID and the intended existing uploads directory to the
+verifier. Compare the PostgreSQL container and its mounts independently.
+Start the already verified app container with `docker compose start app`,
+then verify its mounts again alongside startup, health and authorization checks.
+
+```powershell
+python scripts/verify_rollout_mounts.py incite-app-1 "$recovery/app-before.json"
+# Create the candidate without starting it, then inspect it.
+python scripts/verify_rollout_mounts.py incite-app-1 "$recovery/candidate-created.json" --baseline "$recovery/app-before.json" --image $candidateImageId --uploads (Join-Path (Get-Location) "uploads")
+# After starting, repeat with candidate-started.json. On a failed health or
+# compatibility check, capture candidate-failed.json before any rollback removes it.
+```
+
+Keep each inspection in the restricted recovery directory and check the exit
+status before continuing. The verifier records container and image identities,
+state, effective mounts and mount options, and allowed structured diagnostic
+fields. It excludes environment variables, raw application logs and arbitrary
+labels. If a health or compatibility check fails, capture a new evidence file
+while the candidate still exists, then follow the approved rollback procedure.
+
 **Takeaway.** Separate build, release, and data recovery decisions. A rollback is a planned compatibility operation. Never use volume removal as a shortcut for a failed deployment.
 
 ## 11. Verify the build context, final filesystem, and layers

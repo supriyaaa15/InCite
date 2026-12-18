@@ -77,7 +77,7 @@ const outOfBounds = visualCitation(2, [400, 456, 515, 520]);
 const mismatched = visualCitation(2, [60, 456, 165, 520], {
   visual_region: { ...red.visual_region, visual_id: "figure-v1-" + "0".repeat(64) },
 });
-const pageOnly = { ...citation, page_number: 2, document_id: figureDocument };
+const pageOnly = { ...citation, page_number: 2, document_id: figureDocument, excerpt: null };
 let pdfReads = 0;
 let pdfBytes = figureBytes;
 
@@ -461,6 +461,9 @@ try {
   await clickReaderButton("Close PDF");
   await wait("!document.querySelector('.pdf-viewer-dialog')", "dialog closed");
   assert.equal(await evaluate("document.querySelector('textarea').value"), "Unsent figure draft");
+  await evaluate("document.querySelectorAll('.research-source-card')[5].open = true");
+  await wait("document.querySelectorAll('.research-source-card')[5].innerText.includes('Excerpt unavailable.')",
+    "legacy citation explains the missing excerpt");
   await openSource(5);
   assert.equal(await evaluate("!!document.querySelector('.pdf-viewer-figure')"), false);
   await clickReaderButton("Close PDF");
