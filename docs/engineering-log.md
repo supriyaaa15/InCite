@@ -4,6 +4,45 @@ This log records decisions, experiments, and verification as they happened.
 Test counts and deployment observations apply to the milestone where they
 appear. See the [architecture guide](architecture.md) for the current design.
 
+## Release 3 manual acceptance and feature freeze
+
+Manual acceptance is complete and feature work is frozen. The operator
+confirmed that the PDF viewer opened without flickering and that manual PDF
+and physical-page selection for Figure 4 returned Politics & Policy at 15%
+and Religion & Culture at 13%. Automatic figure retrieval remains sensitive
+to question phrasing. Manual PDF and page selection is the accepted fallback.
+Printed OCR passed manual acceptance. Handwriting OCR remains a limitation.
+LLM answers can vary in wording and completeness, so the accepted chart
+answer does not establish repeatability across questions or runs.
+
+Automated verification is separate from manual acceptance. The Figure 4
+candidate passed 39 focused tests and selected physical page 5 offline.
+An isolated Chrome check against the actual local application opened the
+existing PDF from ordinary and visual citations, checked page switching,
+zoom, fullscreen, reopening and a second PDF, and confirmed that the
+highlight stayed aligned. The separate follow-up working-tree changes
+passed 61 focused backend tests and 10 disposable integration tests.
+
+The earlier startup failure during a Release 3 rollout remains unexplained.
+A later instrumented rollout reached readiness in 26.5 seconds against a
+95-second budget. All three health endpoints returned HTTP 200 internally
+and over host loopback, and request IDs matched completion logs. The
+PostgreSQL identity, schema revision, saved records, uploads and Chroma
+checksums were preserved. The earlier failure's cause was not established
+by the successful rollout.
+
+The local backend is the audited `incite:release3-8fa3b2c` image built from
+`8fa3b2c419311cf73d787739db332464f53f192d`. Its caption-guided figure detection
+fix is committed and deployed. The local Vite frontend serves the pending
+PDF flicker fix from the working tree. That fix, the visual-answer prompt
+update and standalone-question context gating are still uncommitted. The
+two backend changes are absent from the running image. Release closure
+remains pending until these approved follow-ups are committed, pushed and
+verified in the running application.
+
+Hybrid retrieval with Top-K 5 remains the default. Query expansion,
+reranking and answer verification remain disabled by default.
+
 ## Compact numbered figures in visual Q&A
 
 Release 3 manual acceptance exposed two problems on physical page 5 of the

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recorded Release 3 manual acceptance and feature freeze. The PDF reader and manual chart interpretation passed acceptance. Automatic figure retrieval remains phrasing-sensitive, with manual PDF and page selection accepted as a fallback. Handwriting OCR remains limited and LLM answers can vary. Release closure is pending verification of the approved follow-up fixes in the committed and deployed application.
+
 - Fixed visual Q&A for compact raster charts with a matching numbered caption. Named figures can take priority among the existing retrieved pages while ambiguous selections still ask the user to choose a page.
 
 - Restored access to saved conversations with missing citation excerpts. Sources keep their original metadata and show that an excerpt is unavailable.
