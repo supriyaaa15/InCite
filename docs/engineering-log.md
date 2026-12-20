@@ -43,6 +43,52 @@ verified in the running application.
 Hybrid retrieval with Top-K 5 remains the default. Query expansion,
 reranking and answer verification remain disabled by default.
 
+## Release 3 manual acceptance follow-ups
+
+Chrome reproduced the PDF blink from both a page-only citation and a visual
+citation on the same long synthetic page. With a classic scrollbar, the
+observed reading width changed from 1214 to 1197 pixels when the first canvas
+made the page scroll. The resize effect removed the visible canvas while its
+replacement rendered. That removal hid the scrollbar and temporarily
+restored the earlier width. The page-only case reproduced the same width
+change without a visual overlay. The reader now reserves scrollbar space and
+keeps the rendered page visible until the replacement canvas and its
+projected overlay can be committed together. Obsolete renders remain
+cancelled and released.
+
+In the manual Figure 4 answer, the vision model supplied the combined 28%
+without identifying Politics & Policy at 15% and Religion & Culture at 13%.
+The single vision prompt now requests named individual values with their
+units and clearly labeled combined totals when included. Model, request
+budget, response schema and source rules are unchanged. This is a prompt
+improvement. Live answer completeness has not been rechecked.
+
+The standalone rubrics question used its literal text for retrieval. The
+normal Q&A prompt still prepended the earlier visual question because it
+included recent user turns indiscriminately. An offline mock reproduced
+the topic switch when that earlier question appeared in the prompt. The
+original live reply cannot be attributed to a single input with certainty.
+Standalone Q&A now omits earlier questions. Explicit follow-up wording
+still receives the bounded user context and uses the existing conservative
+rewrite where applicable. Assistant messages and old citation excerpts
+remain outside generation context. Prompt history gating uses wording
+heuristics, so an implicit follow-up may need to name its topic.
+
+The temporary Vite production build and isolated Chrome regression passed.
+Opening either citation painted one canvas with no subsequent blank frames.
+Real PDF.js checks also covered the highlight, page navigation, zoom, fit
+width, fullscreen, narrow resizing and preservation of an unsent draft.
+Chrome sent the standalone question after a figure turn with the current
+question and session ID and no visual payload.
+
+The focused backend run passed 61 tests. Ten disposable PostgreSQL 16 and
+Chroma cases passed with external HTTP blocked and ingestion embeddings
+stubbed. The synthetic PDF was retrieved and cited before deletion. Logical
+deletion excluded it even with the original vector still indexed. A
+contextual follow-up produced no new citations and never reached generation.
+The same PDF was then uploaded again and retrieved and cited under its new
+document UUID. The running service and user documents were untouched.
+
 ## Compact numbered figures in visual Q&A
 
 Release 3 manual acceptance exposed two problems on physical page 5 of the

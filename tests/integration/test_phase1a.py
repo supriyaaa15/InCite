@@ -913,6 +913,60 @@ def test_pending_document_never_supplies_evidence(corpus, monkeypatch, mode):
         assert ranked == [("glacier", "Synthetic beta evidence. glacier")]
 
 
+def test_deleted_evidence_stays_out_of_followup_until_reuploaded(corpus, monkeypatch, provider):
+    monkeypatch.setattr(settings, "RETRIEVAL_MODE", "hybrid")
+    monkeypatch.setattr(settings, "QUERY_EXPANSION_ENABLED", False)
+    monkeypatch.setattr(ingestion_service, "get_embedder", lambda: SimpleNamespace(
+        encode=lambda texts: SimpleNamespace(tolist=lambda: [[1.0, 0.0] for _ in texts]),
+    ))
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((72, 72), "The beacon relay requires a 24 volt supply.")
+        data = pdf.tobytes()
+    collection = corpus.second_owned_id
+    route = f"/collections/{collection}"
+    headers = auth(corpus.owner_id)
+    question = "What is a beacon relay?"
+
+    with TestClient(app) as client:
+        def upload():
+            response = client.post(f"{route}/documents", headers=headers,
+                                   files={"file": ("relay.pdf", data, "application/pdf")})
+            assert response.status_code == 201, response.text
+            document_id = response.json()["id"]
+            assert client.get(f"/documents/{document_id}", headers=headers).json()["status"] == "ready"
+            return document_id
+
+        original = upload()
+        initial = client.post(f"{route}/chat", headers=headers, json={"message": question})
+        assert initial.status_code == 200
+        session_id = initial.json()["session_id"]
+        assert [card["document_id"] for card in initial.json()["citations"]] == [original]
+        assert "24 volt supply" in provider[-1][1]
+        assert client.delete(f"/documents/{original}", headers=headers).status_code == 202
+        store = get_existing_collection_store(str(collection))
+        old_chunk = f"{original}_p1_c0"
+        assert store.get(ids=[old_chunk])["ids"] == [old_chunk]
+        with SessionLocal() as db:
+            assert retrieval_service.retrieve(collection, question, db, top_k=5) == []
+
+        before_followup = len(provider)
+        follow_up = client.post(f"{route}/chat", headers=headers,
+                                json={"message": "How does it work?", "session_id": session_id})
+        assert follow_up.status_code == 200 and follow_up.json()["citations"] == []
+        assert len(provider) == before_followup
+        assert client.get(f"/sessions/{session_id}/messages", headers=headers).json()[-1]["citations"] == []
+
+        replacement = upload()
+        assert replacement != original
+        with SessionLocal() as db:
+            results = retrieval_service.retrieve(collection, question, db, top_k=5)
+            assert {chunk.metadata["document_id"] for chunk, _ in results} == {replacement}
+        restored = client.post(f"{route}/chat", headers=headers,
+                               json={"message": question, "session_id": session_id})
+        assert restored.status_code == 200
+        assert [card["document_id"] for card in restored.json()["citations"]] == [replacement]
+
+
 def test_pending_collection_rejects_new_work_and_preserves_history(corpus, provider):
     url = f"/collections/{corpus.collection_id}"
     headers = auth(corpus.owner_id)
@@ -1231,7 +1285,8 @@ def test_http_prompts_use_fresh_evidence_and_user_history(corpus, provider, monk
     assert context_inputs == [{"alpha.pdf", "beta.pdf"}]
     assert [name for name, _ in provider] == [schema]
     _, prompt = provider[0]
-    for allowed in (RECENT_USER, "alpha.pdf", "beta.pdf", "Synthetic alpha evidence.", "Synthetic beta evidence."):
+    assert (RECENT_USER in prompt) == (schema != "AnswerWithReasoning")
+    for allowed in ("alpha.pdf", "beta.pdf", "Synthetic alpha evidence.", "Synthetic beta evidence."):
         assert allowed in prompt
     assert OLD_ASSISTANT not in prompt
     assert all(turn not in prompt for turn in intervening)

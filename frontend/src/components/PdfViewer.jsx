@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { projectVisualBox, verifiedVisualBox, visualRegion } from "./pdfVisualRegion";
 import { Button, ErrorState, LoadingState } from "./ui";
@@ -65,10 +65,18 @@ function usePdf(token, documentId, attempt) {
   return result && result.token === token && result.documentId === documentId && result.attempt === attempt ? result : null;
 }
 
+function releaseCanvas(canvas) {
+  if (!canvas) return;
+  canvas.remove();
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 function PdfPage({ document, page, zoom, box }) {
   const viewport = useRef(null);
   const output = useRef(null);
   const highlight = useRef(null);
+  const displayed = useRef(null);
   const [width, setWidth] = useState(0);
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -76,20 +84,29 @@ function PdfPage({ document, page, zoom, box }) {
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
     observer.observe(viewport.current);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      releaseCanvas(displayed.current);
+      displayed.current = null;
+    };
   }, []);
+
+  useLayoutEffect(() => {
+    const canvas = result?.canvas;
+    if (!canvas || displayed.current === canvas) return;
+    releaseCanvas(displayed.current);
+    output.current.replaceChildren(canvas);
+    displayed.current = canvas;
+  }, [result]);
 
   useEffect(() => {
     if (!width) return;
-    setResult(null);
     let disposed = false;
     let loadedPage;
     let task;
-    const target = output.current;
     const canvas = window.document.createElement("canvas");
     canvas.setAttribute("role", "img");
     canvas.setAttribute("aria-label", `Physical PDF page ${page}`);
-    viewport.current.scrollTo(0, 0);
 
     async function render() {
       loadedPage = await document.getPage(page);
@@ -117,25 +134,21 @@ function PdfPage({ document, page, zoom, box }) {
       });
       await task.promise;
       if (disposed) return;
-      target.replaceChildren(canvas);
-      setResult({ width, zoom, attempt, size, view: loadedPage.view, userUnit: loadedPage.userUnit });
+      setResult({ canvas, size, view: loadedPage.view, userUnit: loadedPage.userUnit });
     }
 
     render().catch(() => {
-      if (!disposed) setResult({ width, zoom, attempt, failed: true });
+      if (!disposed) setResult((current) => ({ ...current, failed: true }));
     });
     return () => {
       disposed = true;
       task?.cancel();
       loadedPage?.cleanup();
-      canvas.remove();
-      canvas.width = 0;
-      canvas.height = 0;
+      if (displayed.current !== canvas) releaseCanvas(canvas);
     };
   }, [document, page, width, zoom, attempt]);
 
-  const ready = result?.width === width && result.zoom === zoom && result.attempt === attempt;
-  const bounds = ready && result.size && box
+  const bounds = result?.size && box
     ? projectVisualBox(box, result.view, result.userUnit, result.size) : null;
 
   useEffect(() => {
@@ -151,7 +164,7 @@ function PdfPage({ document, page, zoom, box }) {
 
   return (
     <div className="pdf-viewer-scroll" ref={viewport} tabIndex={0} aria-label="PDF page area">
-      {!ready ? <LoadingState>Rendering page {page}…</LoadingState>
+      {!result ? <LoadingState>Rendering page {page}…</LoadingState>
         : result.failed && <ErrorState>
           Could not render page {page}. Use Download PDF to open the original.
           <Button onClick={() => setAttempt(attempt + 1)}>Retry page</Button>

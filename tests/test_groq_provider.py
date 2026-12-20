@@ -398,10 +398,13 @@ def test_chat_prompt_boundaries_and_model_attribution(provider_http, monkeypatch
         [message] = call.body["messages"]
         assert message["role"] == "user"
         assert all(marker in message["content"] for marker in (
-            question, "user-history-marker", "evidence-from-alpha.pdf", "evidence-from-beta.pdf",
+            question, "evidence-from-alpha.pdf", "evidence-from-beta.pdf",
         ))
         assert "old-assistant-marker" not in message["content"]
         if schema is QA:
+            assert "user-history-marker" not in message["content"]
             assert "[S1] [Page 1, alpha.pdf]" in message["content"]
             assert "[S2] [Page 1, beta.pdf]" in message["content"]
+        else:
+            assert "user-history-marker" in message["content"]
     assert len({call.body["messages"][0]["content"] for call in provider_http.calls}) == 1

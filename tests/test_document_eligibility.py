@@ -366,14 +366,39 @@ class TestDocumentEligibility(unittest.TestCase):
             self.chat("Which PDF should I read?", session_id=session_id)
         qa.assert_called_once()
         self.assertEqual(other.call_count, 2)
+        self.assertNotIn(prior_question, qa.call_args.args[0])
+        for call in other.call_args_list:
+            self.assertIn(prior_question, call.args[0])
         for call in qa.call_args_list + other.call_args_list:
             prompt = call.args[0]
-            self.assertIn(prior_question, prompt)
             self.assertIn("ready.pdf", prompt)
             for chunk, old_answer in zip(unavailable, old_answers):
                 self.assertNotIn(old_answer, prompt)
                 self.assertNotIn(f"\n{chunk.page_content}\n", prompt)
                 self.assertNotIn(f"]: {chunk.page_content}\n", prompt)
+
+    def test_standalone_question_after_visual_turn_uses_current_question_and_evidence(self):
+        figure_question = "In Figure 4, what percentage belongs to Religion & Culture?"
+        session_id = self.save_history((MessageRole.user, figure_question),
+                                       (MessageRole.assistant, "Figure 4 reports 13%."))
+        current = "Which department issued the rubrics sheet?"
+        self.ready.page_content = "The Department of Engineering issued the rubrics sheet."
+        self.vector_candidates(self.ready)
+
+        def respond(prompt):
+            answer = "Figure 4 reports 13%." if figure_question in prompt else "Department of Engineering."
+            return answer, "", [], True, ["S1"], "test"
+
+        with patch.object(chat_service, "_invoke_with_fallback", side_effect=respond) as provider, \
+             patch.object(retrieval_service, "retrieve", wraps=retrieval_service.retrieve) as search:
+            result = self.chat(current, session_id=session_id)
+        self.assertEqual(search.call_args.args[1], current)
+        self.assertEqual(result[1], "Department of Engineering.")
+        prompt = provider.call_args.args[0]
+        self.assertIn(f"Question: {current}", prompt)
+        self.assertIn(self.ready.page_content, prompt)
+        self.assertNotIn("Figure 4", prompt)
+        self.assertEqual(result[3][0]["document_id"], self.ready.metadata["document_id"])
 
     def test_qa_followup_uses_recent_user_messages_and_keeps_display_history(self):
         user_questions = ["Old topic", "What is a router?", "How does routing work?", "What is static routing?"]

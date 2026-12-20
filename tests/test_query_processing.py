@@ -1,6 +1,19 @@
 import pytest
 
-from app.services.query_processing import rewrite_for_retrieval
+from app.services.query_processing import needs_conversation_context, rewrite_for_retrieval
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Which department issued the rubrics sheet?", False),
+    ("Which IT department issued the sheet?", False),
+    ("How did Figure 4 group the documents?", False),
+    ("How does it work?", True),
+    ("Explain it further.", True),
+    ("When should I use it?", True),
+    ("What about the latter?", True),
+])
+def test_prompt_history_requires_contextual_wording(question, expected):
+    assert needs_conversation_context(question) is expected
 
 
 @pytest.mark.parametrize(("history", "question", "expected"), [

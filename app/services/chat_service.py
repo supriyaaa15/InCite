@@ -17,7 +17,7 @@ from app.repositories import chat_repository, document_repository, query_log_rep
 from app.services import collection_service, comparison_service, retrieval_service
 from app.services.conversational_intent import conversational_reply
 from app.services.evidence_provenance import build_manifest
-from app.services.query_processing import rewrite_for_retrieval
+from app.services.query_processing import needs_conversation_context, rewrite_for_retrieval
 from app.services.follow_up_questions import questions_already_in_answer, separate_follow_up_section, unique_questions
 
 
@@ -219,7 +219,7 @@ def _generate_answer(
     refactor) for why this collapsed from two calls to one.
     """
     history_block = ""
-    if recent_user_messages:
+    if recent_user_messages and needs_conversation_context(question):
         turns = "\n".join(f"User: {message}" for message in recent_user_messages)
         history_block = f"Earlier user messages:\n{turns}\n\n"
 

@@ -69,6 +69,7 @@
 .pdf-viewer-scroll {
   flex: 1 0 10rem;
   overflow: auto;
+  scrollbar-gutter: stable;
   background: var(--color-background);
 }
 .pdf-viewer-output {

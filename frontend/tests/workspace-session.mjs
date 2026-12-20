@@ -365,6 +365,17 @@ try {
     visual: { consent: true, page: { document_id: figureDocument, page_number: 12 } },
   });
   assert.equal(await evaluate("document.querySelector('.research-figure-controls > label:last-child input').checked"), false);
+  await click(".research-figure-controls > label:first-child input");
+  await evaluate(`(() => {
+    const input = document.querySelector("textarea");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, "Which department issued the rubrics sheet?");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await click(".research-send");
+  await waitUntil(() => sends.at(-1).message === "Which department issued the rubrics sheet?", "plain turn after visual turn");
+  assert.deepEqual(sends.at(-1), {
+    message: "Which department issued the rubrics sheet?", session_id: created,
+  });
   stored.get(created).push({ role: "assistant", content: "Saved figure references.",
     citations: [red, blue, green, outOfBounds, mismatched, pageOnly] });
   await command("Page.reload");
@@ -420,16 +431,49 @@ try {
   }
   const clickReaderButton = (text) => evaluate("[...document.querySelectorAll('.pdf-viewer button')]"
     + ".find(x => x.textContent.trim() === " + JSON.stringify(text) + ").click()");
+  // Exercise traditional scrollbars even where Chrome defaults to overlay scrollbars.
+  await evaluate(`(() => {
+    const style = document.createElement("style");
+    style.textContent = ".pdf-viewer-scroll::-webkit-scrollbar {width:17px;height:17px}";
+    document.head.append(style);
+  })()`);
+  async function stableOpen(index) {
+    const reads = pdfReads;
+    await evaluate(`(() => {
+      const frames = { canvases: new Set(), blank: 0 };
+      window.readerFrames = frames;
+      const sample = () => {
+        if (frames.done) return;
+        const canvas = document.querySelector(".pdf-viewer-output canvas");
+        if (canvas) frames.canvases.add(canvas);
+        else if (frames.canvases.size) frames.blank++;
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    })()`);
+    await openSource(index);
+    await delay(650);
+    const frames = await evaluate(`(() => {
+      const frames = window.readerFrames;
+      frames.done = true;
+      return [frames.canvases.size, frames.blank];
+    })()`);
+    assert.deepEqual(frames, [1, 0], "Opening a long page paints once with no blank frames after paint");
+    assert.equal(pdfReads, reads + 1);
+  }
+  async function rerender(action, channel, label) {
+    await evaluate("window.previousPdfCanvas = document.querySelector('.pdf-viewer-output canvas')");
+    await action();
+    await wait("!!document.querySelector('.pdf-viewer-output canvas') && document.querySelector('.pdf-viewer-output canvas') !== window.previousPdfCanvas", label + " repaints");
+    await geometry(channel, label);
+  }
   await evaluate("(" + enterDraft.toString() + ")()");
-  await openSource(0);
+  await stableOpen(0);
   await geometry(0, "vector crop aligns with pixels");
   assert.equal(await evaluate("document.querySelector('.pdf-viewer-scroll').scrollTop > 0"), true);
-  await click('[aria-label="Zoom in"]');
-  await geometry(0, "zoomed vector alignment");
-  await clickReaderButton("Full screen");
-  await geometry(0, "fullscreen alignment");
-  await clickReaderButton("Fit width");
-  await geometry(0, "fit-width alignment");
+  await rerender(() => click('[aria-label="Zoom in"]'), 0, "zoomed vector alignment");
+  await rerender(() => clickReaderButton("Full screen"), 0, "fullscreen alignment");
+  await rerender(() => clickReaderButton("Fit width"), 0, "fit-width alignment");
   await chooseFigure(blue);
   await geometry(2, "second figure on the same page");
   await chooseFigure(green);
@@ -464,7 +508,7 @@ try {
   await evaluate("document.querySelectorAll('.research-source-card')[5].open = true");
   await wait("document.querySelectorAll('.research-source-card')[5].innerText.includes('Excerpt unavailable.')",
     "legacy citation explains the missing excerpt");
-  await openSource(5);
+  await stableOpen(5);
   assert.equal(await evaluate("!!document.querySelector('.pdf-viewer-figure')"), false);
   await clickReaderButton("Close PDF");
   await wait("!document.querySelector('.pdf-viewer-dialog')", "page-only dialog closed");

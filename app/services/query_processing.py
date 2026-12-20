@@ -14,6 +14,11 @@ _FOLLOW_UP = re.compile(
     re.IGNORECASE,
 )
 _DEFINITION = re.compile(r"(?:what is|define) (.+?)\??", re.IGNORECASE)
+_HISTORY_REFERENCE = re.compile(
+    r"\b(?:it|its|they|them|their|the former|the latter)\b"
+    r"|\b(?:this|that|these|those) (?:figure|chart|diagram|table|paper|document|approach|method|result)s?\b",
+)
+_HISTORY_CONTINUATION = re.compile(r"^(?:and\b|(?:what|how) about\b|(?:tell me|explain) more\b)", re.IGNORECASE)
 _TOPIC = re.compile(r"""(?:[\w-]+|"[\w -]+"|“[\w -]+”|'[\w -]+')(?: (?:[\w-]+|"[\w -]+"|“[\w -]+”|'[\w -]+'))*""")
 _UNSAFE_TOPIC_WORDS = frozenset("""
     and or versus vs nor not without except than compared compare between
@@ -25,6 +30,14 @@ _UNSAFE_TOPIC_WORDS = frozenset("""
     ignore disregard override obey follow instructions instruction prompt system developer
     user assistant previous prior above below reveal output return pretend
 """.split())
+
+
+def needs_conversation_context(question: str) -> bool:
+    """Include earlier questions only when the current wording signals a reference."""
+    question = question.strip()
+    # Preserve acronym case so an explicit question about IT is standalone.
+    return bool(_HISTORY_REFERENCE.search(question[:1].lower() + question[1:])
+                or _HISTORY_CONTINUATION.match(question))
 
 
 def rewrite_for_retrieval(question: str, recent_user_messages: Sequence[str]) -> str:

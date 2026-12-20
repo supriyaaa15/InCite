@@ -418,6 +418,8 @@ def test_vision_payload_is_inline_and_one_attempt(monkeypatch):
     send.assert_called_once()
     parts, deadline, connect = send.call_args.args
     assert "original question" in parts[0]["text"] and "source caption" in parts[0]["text"]
+    assert "each category name and its individual value with the relevant unit" in parts[0]["text"]
+    assert "If giving a combined total, label it separately." in parts[0]["text"]
     assert b64decode(parts[1]["image_url"]["url"].removeprefix("data:image/png;base64,")) == b"synthetic PNG"
     assert 0 < connect <= settings.VISION_TIMEOUT_SECONDS
     assert deadline > 0 and send.call_args.kwargs["max_completion_tokens"] == 768
