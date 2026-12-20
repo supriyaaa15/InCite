@@ -31,14 +31,36 @@ PostgreSQL identity, schema revision, saved records, uploads and Chroma
 checksums were preserved. The earlier failure's cause was not established
 by the successful rollout.
 
-The local backend is the audited `incite:release3-8fa3b2c` image built from
-`8fa3b2c419311cf73d787739db332464f53f192d`. Its caption-guided figure detection
-fix is committed and deployed. The local Vite frontend serves the pending
-PDF flicker fix from the working tree. That fix, the visual-answer prompt
-update and standalone-question context gating are still uncommitted. The
-two backend changes are absent from the running image. Release closure
-remains pending until these approved follow-ups are committed, pushed and
-verified in the running application.
+The earlier local deployment ran the audited `incite:release3-8fa3b2c` image
+with the caption-guided figure detection fix. Vite served the working-tree
+PDF reader for that manual acceptance. The final implementation commit,
+`29e9748ae0f00a021017a41c35eed0f1fd215991`, now supplies the committed Vite
+reader and the audited `incite:release3-29e9748` backend image
+(`sha256:b3ced100bb1e60662fc1898eb74b00caaca19727b171fddeb2dbc46ccdcc341f`).
+The image retains the earlier audited layers and adds only the three
+committed backend files. The audit matched all 75 packaged runtime files
+to Git, accounting for Windows line endings in inherited files.
+
+The final candidate reached disposable readiness in 30.6 seconds with
+provider access disabled. A fresh coordinated backup passed a disposable
+PostgreSQL restore, database fingerprint and archive checksum comparisons,
+and Chroma and full-text index integrity checks. The final app-only rollout
+passed pre-start and post-start mount checks, reached readiness in 19.0
+seconds against the 95-second budget, and took 211.6 seconds from quiescence
+to verified readiness. All three health endpoints returned HTTP 200
+internally and from the host, and their request IDs matched completion logs.
+The live backend files matched the audited image, and Vite served the
+committed canvas and scrollbar fixes. PostgreSQL identity and schema
+revision `f6a7b8c9d0e1` stayed unchanged. Existing collection, PDF and saved
+history reads passed. Database fingerprints, including evidence manifests,
+and the upload and Chroma checksums matched. The prior image remains
+available for rollback.
+
+Release 3 is closed under the feature freeze. Manual acceptance predates
+the final backend rollout. The prompt and context fixes have automated
+coverage, and the live image contains the verified code. No provider calls
+were made during the final rollout, and live answer completeness on that
+image remains unverified.
 
 Hybrid retrieval with Top-K 5 remains the default. Query expansion,
 reranking and answer verification remain disabled by default.

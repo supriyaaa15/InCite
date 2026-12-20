@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Recorded Release 3 manual acceptance and feature freeze. The PDF reader and manual chart interpretation passed acceptance. Automatic figure retrieval remains phrasing-sensitive, with manual PDF and page selection accepted as a fallback. Handwriting OCR remains limited and LLM answers can vary. Release closure is pending verification of the approved follow-up fixes in the committed and deployed application.
+- Closed Release 3 after manual acceptance and verified deployment of the approved fixes. The PDF reader and manual chart interpretation passed acceptance on the earlier local deployment. Automated checks covered the final backend prompt and context fixes. Live answer completeness on the final backend remains unverified. Automatic figure retrieval remains phrasing-sensitive, with manual PDF and page selection accepted as a fallback. Handwriting OCR remains limited and LLM answers can vary. Feature freeze remains in effect.
 
 - Stabilized PDF reader rendering when scrollbars, zoom or the reading area change size.
 - Asked visual Q&A to report individual category values and units, with any combined total labeled separately.
