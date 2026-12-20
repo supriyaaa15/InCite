@@ -23,7 +23,7 @@ from app.schemas.chat import ChatResponse, MessageResponse, VisualQuestion
 from app.services import collection_service, retrieval_service
 from app.services.storage_service import storage_service
 from app.services.chat_service import ChatSessionNotFoundError, SessionCollectionMismatchError, get_owned_session
-from app.utils.visual_pdf import FigureRegion, inspect_figures
+from app.utils.visual_pdf import FigureRegion, figure_labels, inspect_figures, mentions_figure_caption
 
 
 _PICK_PAGE = "I couldn't identify a single reliable figure. Choose a PDF and its physical page in Ask about figures, then send the question again."
@@ -184,11 +184,18 @@ def _discover(db, user_id, collection_id, question, visual):
                                visual.page.page_number, question, explicit=True)
 
     retrieved = retrieval_service.retrieve(collection_id, question, db, top_k=settings.TOP_K)
-    pages = dict.fromkeys((UUID(citation["document_id"]), citation["page_number"])
-                          for citation in retrieval_service.build_citations(retrieved))
+    citations = retrieval_service.build_citations(retrieved)
     db.rollback()
+    requested = figure_labels(question)
+    label = next(iter(requested)) if len(requested) == 1 else None
+    pages = {}
+    for citation in citations:
+        key = UUID(citation["document_id"]), citation["page_number"]
+        # A later chunk on the same page can carry its caption reference.
+        if key not in pages or not pages[key]:
+            pages[key] = bool(label and mentions_figure_caption(citation.get("chunk_text", ""), label))
     candidates = []
-    for document_id, page in list(pages)[:_MAX_CANDIDATE_PAGES]:
+    for document_id, page in sorted(pages, key=pages.get, reverse=True)[:_MAX_CANDIDATE_PAGES]:
         candidate = _read_candidate(db, user_id, collection_id, document_id, page, question, explicit=False)
         if candidate:
             candidates.append(candidate)

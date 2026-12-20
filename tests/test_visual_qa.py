@@ -115,6 +115,55 @@ def test_rotated_cropped_pdf_keeps_physical_page_and_crop():
     assert pixmap.pixel(pixmap.width // 2, pixmap.height // 2) == (30, 70, 220)
 
 
+def compact_raster_pdf(*, duplicate=False):
+    with fitz.open() as graphic:
+        chart = graphic.new_page(width=350, height=200)
+        chart.draw_circle((85, 100), 75, fill=(1, 0, 0), color=None)
+        chart.draw_rect((207, 56, 240, 120), fill=(0, 0, 1), color=None)
+        chart.insert_text((250, 95), "Legend")
+        image = chart.get_pixmap().tobytes("png")
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=595, height=842)
+        page.insert_text((70, 88), "Ordinary prose in the other column.")
+        page.insert_image(fitz.Rect(328, 71, 503, 171), stream=image)
+        page.insert_text((306, 193), "Figure 4: Distribution by domain.")
+        if duplicate:
+            page.insert_image(fitz.Rect(328, 331, 503, 431), stream=image)
+            page.insert_text((306, 453), "Figure 4: A second distribution.")
+        return pdf.tobytes()
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_numbered_compact_raster_preserves_plot_and_legend(explicit):
+    data = compact_raster_pdf()
+    region, image = inspect_figures(data, 1, "Which domain leads in Fig. 4?", explicit=explicit)
+    assert region.caption == "Figure 4: Distribution by domain."
+    assert region.box[0] > 300_000 and region.box[2] < 530_000
+    pixmap = fitz.Pixmap(image)
+    with fitz.open(stream=data, filetype="pdf") as pdf:
+        source = pdf[0].get_image_info()[0]["bbox"]
+    for fraction, color in ((0.24, (255, 0, 0)), (0.64, (0, 0, 255))):
+        x = source[0] + fraction * (source[2] - source[0])
+        y = (source[1] + source[3]) / 2
+        px = int((1000 * x - region.box[0]) * pixmap.width / (region.box[2] - region.box[0]))
+        py = int((1000 * y - region.box[1]) * pixmap.height / (region.box[3] - region.box[1]))
+        assert pixmap.pixel(px, py) == color
+
+
+@pytest.mark.parametrize("question", [
+    "Which domain leads?", "What is shown in Figure 40?", "Compare Figures and Figure 4 to Figure 5.",
+])
+def test_compact_raster_requires_one_matching_number(question):
+    assert inspect_figures(compact_raster_pdf(), 1, question, explicit=True) is None
+
+
+def test_duplicate_numbered_captions_remain_ambiguous():
+    data = compact_raster_pdf(duplicate=True)
+    assert inspect_figures(data, 1, "What is shown in Figure 4?", explicit=True) is None
+    _, image = inspect_figures(data, 1, "What is shown in Figure 4?", explicit=False)
+    assert image is None
+
+
 def test_scan_table_and_ambiguous_page_are_not_selected():
     assert inspect_figures(synthetic_pdf("scan"), 1, "temperature", explicit=True) is None
     assert inspect_figures(synthetic_pdf("table"), 1, "temperature", explicit=True) is None
@@ -159,7 +208,7 @@ def workspace(tmp_path, monkeypatch):
     try:
         with TestClient(app) as client:
             yield SimpleNamespace(client=client, engine=engine, actor=actor, foreign=foreign, document=document,
-                                  original=original, provider=provider, route=f"/collections/{collection}/chat")
+                                  original=original, provider=provider, path=path, route=f"/collections/{collection}/chat")
     finally:
         engine.dispose()
 
@@ -168,6 +217,25 @@ def post(workspace, *, page=2, consent=True, message="How did temperature change
     return workspace.client.post(workspace.route, json={"message": message, "visual": {
         "consent": consent, **({"page": {"document_id": str(workspace.document), "page_number": page}} if page else {}),
     }})
+
+
+def test_named_compact_figure_is_inspected_past_first_three_pages(workspace, monkeypatch):
+    workspace.path.write_bytes(compact_raster_pdf())
+    retrieve = Mock(return_value=[])
+    monkeypatch.setattr(visual_qa.retrieval_service, "retrieve", retrieve)
+    monkeypatch.setattr(visual_qa.retrieval_service, "build_citations", lambda _: [
+        {"document_id": str(workspace.document), "page_number": page, "chunk_text": text}
+        for page, text in [(2, "See Figure 4 for details"), (3, "Figure 40: Different chart"),
+                           (4, "Background"), (1, "Prior text Figure 4: Distribution by domain."),
+                           (1, "A second passage from the same page")]
+    ])
+    response = post(workspace, page=None, message="Which domain leads in Figure 4?")
+    assert response.status_code == 200, response.text
+    [citation] = response.json()["citations"]
+    assert citation["document_id"] == str(workspace.document)
+    assert citation["page_number"] == 1 and citation["kind"] == "figure"
+    retrieve.assert_called_once()
+    workspace.provider.assert_called_once()
 
 
 def test_retrieved_figure_persists_manifest_and_restores_citation(workspace, monkeypatch):

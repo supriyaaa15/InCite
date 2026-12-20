@@ -13,7 +13,9 @@ from app.utils.pdf_processing import _pdf_text_lock
 MAX_IMAGE_BYTES = 1_000_000
 _MAX_PIXELS = 1_200_000
 _MAX_EDGE = 1600
-_CAPTION = re.compile(r"^(?:fig(?:ure)?\.?|chart|diagram)\s+\d+\b", re.IGNORECASE)
+_FIGURE_LABEL = re.compile(r"\b(?:fig(?:ure)?\.?|chart|diagram)\s+([0-9]+(?:\.[0-9]+)*[a-z]?)\b", re.IGNORECASE)
+_CAPTION_SEPARATOR = re.compile(r"[.:]\s")
+_COMPACT_RASTER_MIN_AREA = 0.025
 _STOP = set("a an and are about at by can chart diagram do does figure fig graph how in is it of on or show tell the this to was what when where which who with you".split())
 
 
@@ -26,6 +28,15 @@ class FigureRegion:
 
 def _terms(text):
     return set(re.findall(r"[^\W_]+", text.casefold())) - _STOP
+
+
+def figure_labels(text):
+    return {label.casefold() for label in _FIGURE_LABEL.findall(text)}
+
+
+def mentions_figure_caption(text, label):
+    return any(match[1].casefold() == label and _CAPTION_SEPARATOR.match(text, match.end())
+               for match in _FIGURE_LABEL.finditer(text))
 
 
 def figure_regions(page, question):
@@ -58,33 +69,55 @@ def figure_regions(page, question):
     for block in textpage.extractDICT()["blocks"]:
         for line in block.get("lines", ()):
             text = "".join(span["text"] for span in line["spans"]).strip()
-            if (_CAPTION.match(text) and "\x00" not in text
+            if (_FIGURE_LABEL.match(text) and "\x00" not in text
                     and len(json.dumps(text, ensure_ascii=False).encode("utf-8")) <= 600):
                 captions.append((fitz.Rect(line["bbox"]), text))
     paths = [fitz.Rect(path["rect"]) for path in drawings]
     vectors = [box for box in page.cluster_drawings(drawings=drawings, x_tolerance=18, y_tolerance=18)
                if sum(box.contains(path) for path in paths) >= 2]
+    requested = figure_labels(question)
+    if len(requested) > 1:
+        return []
     matches = []
-    for box in [*(fitz.Rect(image["bbox"]) for image in images), *vectors]:
+    rasters = [(fitz.Rect(image["bbox"]), True) for image in images]
+    for box, is_raster in [*rasters, *((vector, False) for vector in vectors)]:
         box &= bounds
-        if not 0.045 <= box.get_area() / area <= 0.65 or min(box.width, box.height) < 48:
+        fraction = box.get_area() / area
+        if not _COMPACT_RASTER_MIN_AREA <= fraction <= 0.65 or min(box.width, box.height) < 48:
             continue
         if box.y1 < bounds.y0 + 0.16 * bounds.height or box.y0 > bounds.y1 - 0.16 * bounds.height:
             continue
         if any((box & table).get_area() > 0.45 * box.get_area() for table in tables):
             continue
-        pad = min(24, 0.20 * min(box.width, box.height))
-        crop = fitz.Rect(box.x0 - pad, box.y0 - pad, box.x1 + pad, box.y1 + pad) & bounds
-        if crop.get_area() > 0.76 * area:
-            continue
-        nearby = [caption for rect, caption in captions
+        nearby = [(rect, caption) for rect, caption in captions
                   if 0 <= rect.y0 - box.y1 <= 42
                   and min(box.x1, rect.x1) > max(box.x0, rect.x0)]
-        caption = nearby[0] if len(nearby) == 1 else ""
+        caption = ""
+        label = None
+        if len(nearby) == 1:
+            caption_box, caption = nearby[0]
+            label = _FIGURE_LABEL.match(caption)
+        if requested and (label is None or label[1].casefold() not in requested):
+            continue
+        compact = fraction < 0.045
+        if compact:
+            # A compact raster is only reliable when its caption explicitly
+            # identifies the requested figure and aligns with the image column.
+            if not (is_raster and label is not None and requested
+                    and _CAPTION_SEPARATOR.match(caption, label.end())
+                    and min(box.x1, caption_box.x1) - max(box.x0, caption_box.x0) >= 0.7 * box.width):
+                continue
+        pad = min(24, 0.20 * min(box.width, box.height))
+        crop = fitz.Rect(box.x0 - pad, box.y0 - pad, box.x1 + pad, box.y1 + pad) & bounds
+        if compact:
+            crop.y1 = min(crop.y1, caption_box.y0)
+        if crop.get_area() > 0.76 * area:
+            continue
         key = tuple(round(value * 1000) for value in crop)
         if any(key == match.box for match in matches):
             continue
-        matches.append(FigureRegion(key, caption, len(_terms(question) & _terms(caption))))
+        score = 1 if requested else len(_terms(question) & _terms(caption))
+        matches.append(FigureRegion(key, caption, score))
     return matches
 
 

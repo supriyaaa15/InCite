@@ -4,6 +4,45 @@ This log records decisions, experiments, and verification as they happened.
 Test counts and deployment observations apply to the milestone where they
 appear. See the [architecture guide](architecture.md) for the current design.
 
+## Compact numbered figures in visual Q&A
+
+Release 3 manual acceptance exposed two problems on physical page 5 of the
+Chart-MRAG research paper. PyMuPDF 1.24.10 extracted the Figure 4 caption in
+the right column, 9.1 PDF points below a single embedded raster image. The
+pie, percentages and legend are all in that image. The page's four drawing
+items formed no vector figure candidate. The image occupied 3.52% of the
+page, so the 4.5% area gate rejected it before caption association, even
+when the user picked the page manually. The two-column layout did not split
+the image or its legend.
+
+An offline replay of the two questions used the audited runtime, pinned
+MiniLM model, a verified temporary Chroma copy and read-only document
+eligibility metadata. With hybrid Top-K 5, page 5 ranked first for the
+highest/lowest-domain question and fourth for the two-domain percentage
+question. The second query therefore also missed the three-page inspection
+limit. Visual discovery now prioritizes caption-like references to the
+requested figure among the same retrieved pages. The PDF still supplies
+the authoritative caption and crop. An explicitly named figure must
+match its local caption number, and tied matches still abstain.
+
+The 2.5% minimum applies only to raster candidates with a single aligned,
+numbered caption matching the question. Generic selection and vector
+candidates retain the 4.5% gate. The compact crop includes the entire
+raster and stops before the caption, which remains separate text. Existing
+crop bounds, provider consent, document eligibility, and provenance checks
+still apply. Number-based prioritization is limited to the existing
+retrieval results. Manual document and physical-page selection is available
+when retrieval misses the page. Detached legends or unclear caption
+associations can still require abstention. Printed OCR passed manual
+acceptance. Handwriting remains outside the current Tesseract support.
+
+Both questions selected physical page 5 through corrected offline
+discovery, and manual selection produced the same 538 × 327 pixel crop.
+Visual inspection confirmed the pie, percentages and all eight legend
+entries fit inside the crop. All 39 visual Q&A tests passed, including the
+new compact-raster and page-priority cases and the existing raster, vector,
+diagram, consent and deletion checks. The replay issued no provider requests.
+
 ## Release 3 rollout blockers
 
 A fresh coordinated recovery point on the separate recovery drive passed
