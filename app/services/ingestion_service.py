@@ -300,6 +300,9 @@ def ingest_document(document_id: str) -> None:
         bm25_store.invalidate(str(document.collection_id))
 
         outcome = "ready"
+        if settings.VISUAL_QA_ENABLED:
+            from app.services.figure_catalog import index_safely
+            index_safely(document.id)
         timings = {
             "pdf_ms": round(pdf_loading_time * 1000, 2),
             "chunking_ms": round(chunking_time * 1000, 2),

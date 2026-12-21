@@ -17,18 +17,21 @@ from groq.types.chat import ChatCompletionMessage
 import httpx
 from pydantic import ValidationError
 import pytest
+import numpy as np
 from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.api import chat_routes
 from app.core.config import settings
+from app.core.chroma_client import get_chroma_client
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.llm import GroqProvider, StructuredResponseError
 from app.models import Base, ChatSession, Collection, Document, Message, User
 from app.models.document import DocumentStatus
+from app.models.chunk import Chunk
 from app.schemas.chat import ChatResponse, HistoricalCitation
-from app.services import visual_qa
+from app.services import figure_catalog, visual_qa
 from app.services.evidence_provenance import EvidenceManifest
 from app.utils.visual_pdf import inspect_figures
 
@@ -164,6 +167,12 @@ def test_duplicate_numbered_captions_remain_ambiguous():
     assert image is None
 
 
+def test_catalog_can_discover_compact_figure_without_query_number():
+    [(page, region, descriptor)] = figure_catalog.scan_figures(compact_raster_pdf())
+    assert page == 1 and "Distribution by domain" in descriptor
+    assert region.caption == "Figure 4: Distribution by domain."
+
+
 def test_scan_table_and_ambiguous_page_are_not_selected():
     assert inspect_figures(synthetic_pdf("scan"), 1, "temperature", explicit=True) is None
     assert inspect_figures(synthetic_pdf("table"), 1, "temperature", explicit=True) is None
@@ -178,7 +187,7 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.setattr(settings, "CHROMA_PERSIST_PATH", str(tmp_path / "chroma"))
     engine = create_engine(f"sqlite:///{tmp_path / 'visual.db'}")
-    Base.metadata.create_all(engine, tables=[model.__table__ for model in (User, Collection, Document, ChatSession, Message)])
+    Base.metadata.create_all(engine, tables=[model.__table__ for model in (User, Collection, Document, Chunk, ChatSession, Message)])
     owner, collection, document, foreign = [uuid4() for _ in range(4)]
     path = Path(settings.UPLOAD_DIR) / str(owner) / str(collection) / "synthetic.pdf"
     path.parent.mkdir(parents=True)
@@ -210,6 +219,7 @@ def workspace(tmp_path, monkeypatch):
             yield SimpleNamespace(client=client, engine=engine, actor=actor, foreign=foreign, document=document,
                                   original=original, provider=provider, path=path, route=f"/collections/{collection}/chat")
     finally:
+        get_chroma_client.cache_clear()
         engine.dispose()
 
 
@@ -217,6 +227,137 @@ def post(workspace, *, page=2, consent=True, message="How did temperature change
     return workspace.client.post(workspace.route, json={"message": message, "visual": {
         "consent": consent, **({"page": {"document_id": str(workspace.document), "page_number": page}} if page else {}),
     }})
+
+
+@pytest.fixture
+def catalog_workspace(workspace, monkeypatch):
+    session_factory = sessionmaker(workspace.engine)
+    monkeypatch.setattr(figure_catalog, "SessionLocal", session_factory)
+    monkeypatch.setattr(figure_catalog, "get_embedder", lambda: SimpleNamespace(
+        encode=lambda texts, **kwargs: np.array([[1.0, 0.0] for _ in texts])))
+    monkeypatch.setattr(figure_catalog, "embed_query", lambda question: [1.0, 0.0])
+    second_id = uuid4()
+    second_path = workspace.path.with_name("other-report.pdf")
+    second_path.write_bytes(synthetic_pdf())
+    content = "The governing temperature limit for both trials was eight degrees."
+    with session_factory.begin() as db:
+        collection_id = db.get(Document, workspace.document).collection_id
+        db.add(Document(id=second_id, collection_id=collection_id, filename=second_path.name,
+                        file_path=str(second_path), status=DocumentStatus.ready))
+        db.flush()
+        db.add(Chunk(document_id=second_id, page_number=1, chunk_index=0, content=content,
+                     chroma_id=f"{second_id}_p1_c0"))
+    figure_catalog.backfill()
+    assert not figure_catalog.index_document(second_id)  # Completed backfill is resumable.
+    workspace.second_id = second_id
+    workspace.collection_id = collection_id
+    workspace.chunk_text = content
+    monkeypatch.setattr(visual_qa.retrieval_service, "retrieve", lambda *args, **kwargs: [])
+    monkeypatch.setattr(visual_qa.retrieval_service, "build_citations", lambda _: [
+        {"document_id": str(second_id), "document_name": second_path.name, "page_number": 1,
+         "chunk_index": 0, "chunk_text": content, "score": 0.8},
+    ])
+    workspace.mixed_provider = Mock(return_value=SimpleNamespace(
+        content='{"answer":"Both plots rise towards the limit.","supported":true,"used_source_ids":["V1","T1","V2"]}'))
+    monkeypatch.setattr(visual_qa, "get_llm", lambda _: SimpleNamespace(
+        synthesize_visual_once=workspace.mixed_provider, describe_figure_once=workspace.provider))
+    return workspace
+
+
+def test_catalog_cross_document_mixed_answer_and_history(catalog_workspace):
+    ws = catalog_workspace
+    response = post(ws, page=None, message="Compare the temperature trends against the limit.")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    first, text, second = result["citations"]
+    assert {first["document_id"], second["document_id"]} == {str(ws.document), str(ws.second_id)}
+    assert all(item["visual_region"] for item in (first, second))
+    assert text.get("kind") is None and text["excerpt"] in ws.chunk_text
+    assert "figure_source_id" not in response.text and "document_sha256" not in response.text
+    ws.provider.assert_not_called()
+    ws.mixed_provider.assert_called_once()
+    _, images, passages = ws.mixed_provider.call_args.args
+    assert len(images) == 2 and len(passages) == 1
+    with Session(ws.engine) as db:
+        saved = db.get(Message, UUID(result["assistant_message_id"])).evidence_manifest
+    assert saved["version"] == 3
+    assert saved["passages"][0]["sent_sha256"] == sha256(passages[0][2].encode()).hexdigest()
+    assert [item["image_sha256"] for item in saved["figures"]] == [sha256(item[-1]).hexdigest() for item in images]
+    history = ws.client.get(f"/sessions/{result['session_id']}/messages").json()
+    assert history[-1]["citations"] == result["citations"]
+
+
+def test_catalog_ambiguous_reused_figure_number_abstains(catalog_workspace):
+    ws = catalog_workspace
+    response = post(ws, page=None, message="What does Figure 3 show?")
+    assert response.status_code == 200 and response.json()["citations"] == []
+    ws.mixed_provider.assert_not_called()
+    ws.provider.assert_not_called()
+
+
+def test_catalog_deletion_during_mixed_provider_suppresses_answer_and_cleanup(catalog_workspace):
+    ws = catalog_workspace
+
+    def delete_while_waiting(*args):
+        with Session(ws.engine) as db:
+            db.get(Document, ws.second_id).delete_requested_at = datetime.now(timezone.utc)
+            db.commit()
+        return ws.mixed_provider.return_value
+
+    ws.mixed_provider.side_effect = delete_while_waiting
+    response = post(ws, page=None, message="Compare the temperature trends.")
+    assert response.status_code == 200 and not response.json()["citations"]
+    assert "unavailable" in response.json()["message"]
+    with Session(ws.engine) as db:
+        saved = db.get(Message, UUID(response.json()["assistant_message_id"]))
+        assert saved.evidence_manifest is None
+        hits = figure_catalog.find_figures(db, ws.collection_id, "temperature trend")
+        assert hits and all(hit.document_id != ws.second_id for hit in hits)
+    figure_catalog.delete_catalog(ws.collection_id, ws.second_id)
+    store = figure_catalog._store(ws.collection_id)
+    assert not store.get(where={"document_id": str(ws.second_id)}, include=[])["ids"]
+    assert store.get(where={"document_id": str(ws.document)}, include=[])["ids"]
+
+
+def test_catalog_rejects_provider_label_that_was_not_sent(catalog_workspace):
+    ws = catalog_workspace
+    ws.mixed_provider.return_value = SimpleNamespace(
+        content='{"answer":"Incomplete","supported":true,"used_source_ids":["V1","T3"]}')
+    response = post(ws, page=None, message="Compare temperature.")
+    assert response.status_code == 200
+    assert response.json()["confidence"] == "error" and response.json()["citations"] == []
+
+
+def test_mixed_manifest_restores_two_distinct_regions_on_one_page(workspace):
+    doc_id = str(workspace.document)
+    digest = sha256(workspace.original).hexdigest()
+    figures = tuple(visual_qa._MixedFigureSource(
+        source_id=label, document_id=workspace.document, document_sha256=digest,
+        document_name="synthetic.pdf", page_number=2, region=box,
+        image_sha256="0" * 64, caption_sha256=sha256(b"").hexdigest(),
+        visual_id=visual_qa.VisualSource.identity(workspace.document, digest, 2, box),
+    ) for label, box in [("V1", (0, 0, 100, 100)), ("V2", (0, 120, 100, 220))])
+    manifest = visual_qa.MixedEvidenceManifest(figures=figures, passages=(), selected_source_ids=("V1", "V2"))
+    public = [visual_qa.citation_with_region(
+        {"document_id": doc_id, "page_number": 2, "kind": "figure", "figure_source_id": label, "excerpt": ""}, manifest
+    ) for label in ("V2", "V1", "V3")]
+    assert [item["visual_region"]["visual_id"] for item in public[:2]] == [figures[1].visual_id, figures[0].visual_id]
+    assert "visual_region" not in public[2]
+
+
+def test_mixed_vision_adapter_builds_one_ordered_payload(monkeypatch):
+    provider = GroqProvider(settings.VISION_MODEL)
+    send = Mock(return_value=SimpleNamespace(choices=[SimpleNamespace(
+        finish_reason="stop", message=ChatCompletionMessage(role="assistant", content="{}"))]))
+    monkeypatch.setattr(provider, "_request_completion", send)
+    provider.synthesize_visual_once("Compare the reports", [
+        ("V1", "west.pdf", "West plot", b"west"), ("V2", "east.pdf", "East plot", b"east"),
+    ], [("T1", "policy.pdf", "The limit is five.")])
+    send.assert_called_once()
+    parts = send.call_args.args[0]
+    prompt = parts[0]["text"]
+    assert all(label in prompt for label in ('"V1"', '"V2"', '"T1"', "The limit is five."))
+    assert [b64decode(part["image_url"]["url"].split(",")[1]) for part in parts[1:]] == [b"west", b"east"]
 
 
 def test_named_compact_figure_is_inspected_past_first_three_pages(workspace, monkeypatch):

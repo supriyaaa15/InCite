@@ -163,6 +163,8 @@ def _cleanup_target(collection_id, document_id):
                     _delete_collection_vectors(collection_id)
                 else:
                     _delete_document_vectors(collection_id, document_id, known_ids)
+                from app.services.figure_catalog import delete_catalog
+                delete_catalog(collection_id, document_id)
             finally:
                 bm25_store.invalidate(collection_id)
 

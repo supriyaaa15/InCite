@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from groq import GroqError
+from chromadb.errors import ChromaError
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import select
 
@@ -17,13 +18,18 @@ from app.core.config import settings
 from app.core.llm import classify_provider_error, get_llm, parse_structured_content
 from app.core.observability import event
 from app.models.chat import ChatSession, Message, MessageRole
+from app.models.chunk import Chunk
 from app.models.document import DocumentStatus
 from app.repositories import document_repository
 from app.schemas.chat import ChatResponse, MessageResponse, VisualQuestion
 from app.services import collection_service, retrieval_service
+from app.services import figure_catalog
+from app.services.evidence_provenance import SourceReference
 from app.services.storage_service import storage_service
 from app.services.chat_service import ChatSessionNotFoundError, SessionCollectionMismatchError, get_owned_session
-from app.utils.visual_pdf import FigureRegion, figure_labels, inspect_figures, mentions_figure_caption
+import fitz
+
+from app.utils.visual_pdf import FigureRegion, figure_labels, inspect_figures, mentions_figure_caption, render_figure
 
 
 _PICK_PAGE = "I couldn't identify a single reliable figure. Choose a PDF and its physical page in Ask about figures, then send the question again."
@@ -33,6 +39,7 @@ _UNAVAILABLE = "The original figure is unavailable. Choose an available PDF and 
 _ABSTAIN = "I couldn't determine the answer from the visible labels or relationships in this figure."
 _PROVIDER_FAILED = "The vision service is temporarily unavailable. Please try again later."
 _MAX_CANDIDATE_PAGES = 3
+_MAX_CATALOG_CROPS_TO_TRY = 6
 _slots = BoundedSemaphore(2)
 
 
@@ -61,13 +68,27 @@ class _VisionAnswer(BaseModel):
         return self
 
 
+class _MixedAnswer(_VisionAnswer):
+    used_source_ids: list[Annotated[str, StringConstraints(pattern=r"^(V[12]|T[123])$")]] = Field(max_length=5)
+
+    @model_validator(mode="after")
+    def validate_attribution(self):
+        labels = self.used_source_ids
+        if self.supported:
+            if not self.answer or len(labels) != len(set(labels)) or not any(label.startswith("V") for label in labels):
+                raise ValueError("Supported answers require unique labels including a figure")
+        elif labels:
+            raise ValueError("Abstention cannot select sources")
+        return self
+
+
 _Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class VisualSource(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    source_id: Literal["V1"] = "V1"
+    source_id: Literal["V1", "V2"] = "V1"
     kind: Literal["figure"] = "figure"
     document_id: UUID
     document_sha256: _Digest
@@ -97,16 +118,66 @@ class VisualEvidenceManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     version: Literal[2] = 2
-    sources: tuple[VisualSource]
+    sources: tuple[VisualSource] = Field(min_length=1, max_length=1)
     selected_source_ids: tuple[Literal["V1"]] = ("V1",)
 
+    @model_validator(mode="after")
+    def validate_legacy_label(self):
+        if self.sources[0].source_id != "V1":
+            raise ValueError("Invalid historical figure label")
+        return self
 
-def citation_with_region(citation: dict, manifest: VisualEvidenceManifest | None) -> dict:
+
+class _TextSource(SourceReference):
+    sent_bytes: int = Field(gt=0, le=450)
+    sent_sha256: _Digest
+
+
+class _MixedFigureSource(VisualSource):
+    caption_sha256: _Digest
+
+
+class MixedEvidenceManifest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    version: Literal[3] = 3
+    figures: tuple[_MixedFigureSource, ...] = Field(min_length=1, max_length=2)
+    passages: tuple[_TextSource, ...] = Field(max_length=3)
+    selected_source_ids: tuple[str, ...] = Field(min_length=1, max_length=5)
+
+    @model_validator(mode="after")
+    def validate_labels(self):
+        if [item.source_id for item in self.figures] != [f"V{i}" for i in range(1, len(self.figures) + 1)]:
+            raise ValueError("Invalid figure label order")
+        if [item.source_id for item in self.passages] != [f"T{i}" for i in range(1, len(self.passages) + 1)]:
+            raise ValueError("Invalid passage label order")
+        if len({item.visual_id for item in self.figures}) != len(self.figures):
+            raise ValueError("Duplicate figure")
+        if len({item.chunk_id for item in self.passages}) != len(self.passages):
+            raise ValueError("Duplicate passage")
+        known = {item.source_id for item in (*self.figures, *self.passages)}
+        selected = set(self.selected_source_ids)
+        if (len(selected) != len(self.selected_source_ids) or not selected <= known
+                or not any(label.startswith("V") for label in selected)):
+            raise ValueError("Invalid selected source labels")
+        return self
+
+
+def citation_with_region(citation: dict, manifest: VisualEvidenceManifest | MixedEvidenceManifest | None) -> dict:
     # Never use region metadata stored independently of the manifest.
-    public = {key: value for key, value in citation.items() if key != "visual_region"}
-    if public.get("kind") != "figure" or manifest is None or len(manifest.sources) != 1:
+    public = {key: value for key, value in citation.items() if key not in {"visual_region", "figure_source_id"}}
+    if public.get("kind") != "figure" or manifest is None:
         return public
-    source = manifest.sources[0]
+    if isinstance(manifest, MixedEvidenceManifest):
+        label = citation.get("figure_source_id")
+        source = next((item for item in manifest.figures if item.source_id == label
+                       and label in manifest.selected_source_ids), None)
+        excerpt = public.get("excerpt")
+        if (source is None or not isinstance(excerpt, str)
+                or sha256(excerpt.encode("utf-8")).hexdigest() != source.caption_sha256):
+            return public
+    else:
+        source = manifest.sources[0]
     if (public.get("document_id"), public.get("page_number")) != (str(source.document_id), source.page_number):
         return public
     return {**public, "visual_region": {"visual_id": source.visual_id,
@@ -118,14 +189,24 @@ def restore_citation_regions(message):
         return message
     manifest = None
     raw = message.evidence_manifest
-    if message.role == MessageRole.assistant and isinstance(raw, dict) and raw.get("version") == 2:
+    if message.role == MessageRole.assistant and isinstance(raw, dict):
         try:
-            manifest = VisualEvidenceManifest.model_validate_json(json.dumps(raw))
+            schema = {2: VisualEvidenceManifest, 3: MixedEvidenceManifest}.get(raw.get("version"))
+            if schema:
+                manifest = schema.model_validate_json(json.dumps(raw))
         except (TypeError, ValueError):
             pass  # Preserve page-only navigation for malformed historical provenance.
+    citations = []
+    for index, item in enumerate(message.citations):
+        trusted = manifest
+        if isinstance(manifest, MixedEvidenceManifest) and item.get("kind") == "figure":
+            labels = manifest.selected_source_ids
+            if index >= len(labels) or item.get("figure_source_id") != labels[index]:
+                trusted = None
+        citations.append(citation_with_region(item, trusted))
     return {
         **{field: getattr(message, field) for field in MessageResponse.model_fields if field != "citations"},
-        "citations": [citation_with_region(item, manifest) for item in message.citations],
+        "citations": citations,
     }
 
 
@@ -147,7 +228,7 @@ def _ready_document(db, collection_id, document_id):
     return document
 
 
-def _read_candidate(db, user_id, collection_id, document_id, page, question, *, explicit):
+def _read_candidate(db, user_id, collection_id, document_id, page, question, *, explicit, hit=None):
     handle = None
     try:
         with collection_artifact_lock(collection_id):
@@ -163,11 +244,20 @@ def _read_candidate(db, user_id, collection_id, document_id, page, question, *, 
         data = handle.read(length + 1)
         if len(data) != length:
             return None
-        result = inspect_figures(data, page, question, explicit=explicit)
+        digest = sha256(data).hexdigest()
+        if hit is not None:
+            if digest != hit.digest:
+                return None
+            with fitz.open(stream=data, filetype="pdf") as pdf:
+                if not 1 <= page <= len(pdf):
+                    return None
+                result = hit.region, render_figure(pdf[page - 1], hit.region)
+        else:
+            result = inspect_figures(data, page, question, explicit=explicit)
         if result is None:
             return None
         region, image = result
-        return _Candidate(document_id, name, path, page, region, sha256(data).hexdigest(), image)
+        return _Candidate(document_id, name, path, page, region, digest, image)
     except (OSError, ValueError, RuntimeError):
         return None
     finally:
@@ -235,6 +325,129 @@ def _answer_candidate(db, user_id, collection_id, question, candidate):
     return result.answer, result, None
 
 
+def _figure_source(label, candidate):
+    return VisualSource(
+        source_id=label, document_id=candidate.document_id, document_sha256=candidate.pdf_digest,
+        document_name=candidate.name, page_number=candidate.page, region=candidate.region.box,
+        image_sha256=sha256(candidate.image).hexdigest(),
+        visual_id=VisualSource.identity(candidate.document_id, candidate.pdf_digest,
+                                        candidate.page, candidate.region.box),
+    )
+
+
+def _figure_citation(source, candidate):
+    return {"kind": "figure", "document_id": str(source.document_id), "score": None,
+            "document_name": source.document_name, "page_number": source.page_number,
+            "excerpt": candidate.region.caption, "figure_source_id": source.source_id}
+
+
+def _passages(db, collection_id, question):
+    retrieved = retrieval_service.retrieve(collection_id, question, db, top_k=settings.TOP_K)
+    rows = retrieval_service.filter_citations(retrieval_service.build_citations(retrieved),
+                                             settings.MIN_CITATION_SCORE)
+    sources = {}
+    seen = set()
+    for row in rows:
+        key = (row["document_id"], row["page_number"], row["chunk_index"])
+        passage = row["chunk_text"].encode("utf-8")[:450].decode("utf-8", errors="ignore").strip()
+        if key not in seen and passage:
+            seen.add(key)
+            sources[f"T{len(sources) + 1}"] = (row, passage)
+        if len(sources) == 3:
+            break
+    return sources
+
+
+def _lock_mixed_evidence(db, user_id, collection_id, figures, passages):
+    collection_service.lock_owned_active_collection(db, user_id, collection_id)
+    ids = {candidate.document_id for candidate in figures.values()}
+    ids.update(UUID(row["document_id"]) for row, _ in passages.values())
+    documents = {doc_id: _ready_document(db, collection_id, doc_id) for doc_id in sorted(ids)}
+    if any(document is None for document in documents.values()):
+        return False
+    if any(documents[item.document_id].file_path != item.path for item in figures.values()):
+        return False
+    for row, _ in passages.values():
+        document_id = UUID(row["document_id"])
+        key = f"{document_id}_p{row['page_number']}_c{row['chunk_index']}"
+        chunk = db.scalar(select(Chunk).where(Chunk.document_id == document_id, Chunk.chroma_id == key,
+                                             Chunk.page_number == row["page_number"],
+                                             Chunk.chunk_index == row["chunk_index"]))
+        if chunk is None or chunk.content != row["chunk_text"]:
+            return False
+        row["document_name"] = documents[document_id].filename
+    return True
+
+
+def _answer_catalog(db, user_id, collection_id, question, figures, passages):
+    try:
+        if not _lock_mixed_evidence(db, user_id, collection_id, figures, passages):
+            return _UNAVAILABLE, None, None
+    finally:
+        db.rollback()
+    try:
+        response = get_llm(settings.VISION_MODEL).synthesize_visual_once(
+            question, [(label, _prompt_name(item.name), item.region.caption, item.image)
+                       for label, item in figures.items()],
+            [(label, _prompt_name(row["document_name"]), passage) for label, (row, passage) in passages.items()],
+        )
+        result = parse_structured_content(response.content or "", _MixedAnswer)
+    except (GroqError, TimeoutError, ValueError) as error:
+        event("vision_generation_failed", category=classify_provider_error(error))
+        return _PROVIDER_FAILED, None, "error"
+    if result is None or not set(result.used_source_ids) <= (figures.keys() | passages.keys()):
+        return _PROVIDER_FAILED, None, "error"
+    return (result.answer, result, None) if result.supported else (_ABSTAIN, None, None)
+
+
+def _prompt_name(name):
+    return name.encode("utf-8")[:120].decode("utf-8", errors="ignore")
+
+
+def _catalog_candidates(db, user_id, collection_id, question):
+    candidates = {}
+    for hit in figure_catalog.find_figures(db, collection_id, question)[:_MAX_CATALOG_CROPS_TO_TRY]:
+        region = fitz.Rect(hit.region.box)
+        if any(item.document_id == hit.document_id and item.page == hit.page
+               and (region & fitz.Rect(item.region.box)).get_area()
+               >= 0.8 * min(region.get_area(), fitz.Rect(item.region.box).get_area())
+               for item in candidates.values()):
+            continue
+        candidate = _read_candidate(db, user_id, collection_id, hit.document_id, hit.page,
+                                    question, explicit=False, hit=hit)
+        if candidate is not None and candidate.image:
+            candidates[f"V{len(candidates) + 1}"] = candidate
+        if len(candidates) == 2:
+            break
+    return candidates
+
+
+def _mixed_citations(question, figures, passages, result):
+    sources = {label: _MixedFigureSource(**_figure_source(label, item).model_dump(),
+                                        caption_sha256=sha256(item.region.caption.encode("utf-8")).hexdigest())
+               for label, item in figures.items()}
+    references = []
+    for label, (row, passage) in passages.items():
+        raw = passage.encode("utf-8")
+        references.append(_TextSource(
+            source_id=label, document_id=row["document_id"], document_name=row["document_name"],
+            page_number=row["page_number"], chunk_index=row["chunk_index"],
+            chunk_id=f"{row['document_id']}_p{row['page_number']}_c{row['chunk_index']}",
+            sha256=sha256(row["chunk_text"].encode("utf-8")).hexdigest(),
+            sent_bytes=len(raw), sent_sha256=sha256(raw).hexdigest(),
+        ))
+    manifest = MixedEvidenceManifest(figures=tuple(sources.values()), passages=tuple(references),
+                                     selected_source_ids=tuple(result.used_source_ids))
+    citations = []
+    for label in result.used_source_ids:
+        if label in figures:
+            citations.append(_figure_citation(sources[label], figures[label]))
+        else:
+            row, passage = passages[label]
+            citations.extend(retrieval_service.to_public([{**row, "chunk_text": passage}], question))
+    return citations, manifest
+
+
 def send_visual_message(db, user_id, collection_id, question, session_id, visual: VisualQuestion):
     collection_service.get_owned_collection(db, user_id, collection_id)
     if session_id is not None and get_owned_session(db, user_id, session_id).collection_id != collection_id:
@@ -245,12 +458,29 @@ def send_visual_message(db, user_id, collection_id, question, session_id, visual
 
     if not _slots.acquire(blocking=False):
         raise VisualQABusy()
+    figures, passages = {}, {}
+    candidate = None
+    ambiguous = False
     try:
         try:
-            candidate = _discover(db, user_id, collection_id, question, visual)
+            if visual.page is None:
+                try:
+                    figures = _catalog_candidates(db, user_id, collection_id, question)
+                except figure_catalog.AmbiguousFigures:
+                    ambiguous = True
+                except (ChromaError, OSError, RuntimeError, ValueError) as error:
+                    event("figure_catalog_query_failed", category=type(error).__name__)
+                    db.rollback()
+            if figures:
+                passages = _passages(db, collection_id, question)
+            elif not ambiguous:
+                candidate = _discover(db, user_id, collection_id, question, visual)
         finally:
             db.rollback()
-        answer, result, confidence = _answer_candidate(db, user_id, collection_id, question, candidate)
+        if figures:
+            answer, result, confidence = _answer_catalog(db, user_id, collection_id, question, figures, passages)
+        else:
+            answer, result, confidence = _answer_candidate(db, user_id, collection_id, question, candidate)
         if candidate is None and visual.page is not None:
             answer = _PAGE_UNCLEAR
     finally:
@@ -260,23 +490,20 @@ def send_visual_message(db, user_id, collection_id, question, session_id, visual
     # cannot be saved or returned from this transaction.
     citations, manifest = [], None
     collection_service.lock_owned_active_collection(db, user_id, collection_id)
-    if result is not None:
+    if result is not None and figures:
+        if _lock_mixed_evidence(db, user_id, collection_id, figures, passages):
+            citations, manifest = _mixed_citations(question, figures, passages, result)
+        else:
+            answer = _UNAVAILABLE
+    elif result is not None:
         document = _ready_document(db, collection_id, candidate.document_id)
         if document is None or document.file_path != candidate.path:
             answer = _UNAVAILABLE
         else:
-            region = candidate.region
-            source = VisualSource(
-                document_id=candidate.document_id, document_sha256=candidate.pdf_digest,
-                document_name=candidate.name, page_number=candidate.page, region=region.box,
-                image_sha256=sha256(candidate.image).hexdigest(),
-                visual_id=VisualSource.identity(candidate.document_id, candidate.pdf_digest,
-                                                candidate.page, region.box),
-            )
+            source = _figure_source("V1", candidate)
             manifest = VisualEvidenceManifest(sources=(source,), selected_source_ids=tuple(result.used_source_ids))
-            citations = [{"kind": "figure", "document_id": str(source.document_id), "score": None,
-                          "document_name": source.document_name, "page_number": source.page_number,
-                          "excerpt": region.caption}]
+            citations = [_figure_citation(source, candidate)]
+            citations[0].pop("figure_source_id")
     if session_id is None:
         session = ChatSession(user_id=user_id, collection_id=collection_id, title=question[:60])
         db.add(session)

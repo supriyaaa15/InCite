@@ -39,7 +39,7 @@ def mentions_figure_caption(text, label):
                for match in _FIGURE_LABEL.finditer(text))
 
 
-def figure_regions(page, question):
+def figure_regions(page, question, *, catalog=False):
     """Return placements in unrotated CropBox space, in thousandths of a point."""
     bounds = page.rect * page.derotation_matrix
     area = bounds.get_area()
@@ -101,9 +101,9 @@ def figure_regions(page, question):
             continue
         compact = fraction < 0.045
         if compact:
-            # A compact raster is only reliable when its caption explicitly
-            # identifies the requested figure and aligns with the image column.
-            if not (is_raster and label is not None and requested
+            # Catalog discovery still requires a uniquely aligned numbered
+            # caption. The direct path additionally matches the user's number.
+            if not (is_raster and label is not None and (requested or catalog)
                     and _CAPTION_SEPARATOR.match(caption, label.end())
                     and min(box.x1, caption_box.x1) - max(box.x0, caption_box.x0) >= 0.7 * box.width):
                 continue

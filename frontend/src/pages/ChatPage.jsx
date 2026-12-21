@@ -359,13 +359,13 @@ function ResearchWorkspace({ collectionId, token }) {
                       }} />
                   </label>}
                 </div>
-                <p className="research-composer-note">If automatic search cannot locate the figure, choose its PDF and physical page.</p>
+                <p className="research-composer-note">Automatic search looks across this collection. Choose a PDF and physical page if it misses a figure.</p>
                 {new TextEncoder().encode(draft.trim()).length > 1000 &&
                   <p className="research-composer-note" role="status">Shorten the visual question to 1,000 UTF-8 bytes.</p>}
                 <label>
                   <input type="checkbox" checked={figureConsent} disabled={Boolean(activity)}
                     onChange={(event) => setFigureConsent(event.target.checked)} />
-                  Send the selected figure, its caption and my question to Groq for this message.
+                  Send my question, up to two figure crops, and relevant PDF passages, captions and filenames to Groq for this message.
                 </label>
               </>}
             </div>
