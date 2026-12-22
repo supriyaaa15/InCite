@@ -1859,3 +1859,48 @@ crop excluded the turbidity subplot. Regression fixtures checked swatch legends
 and citation restoration. The frontend highlight helper verified both candidate
 coordinates against their PDF bytes and projected them at 1× and 2× zoom.
 The candidate was prepared for review without a rollout or provider calls.
+
+### Wetland comparison source attribution
+
+After the crop correction rolled out, the manual wetland comparison read the
+numeric values correctly but assigned them to the wrong treatment cells. The
+saved version-3 manifest and an offline reconstruction through the deployed
+adapter matched image 1 to `V1` and `wetland-gravel.pdf`, and image 2 to `V2`
+and `wetland-reed.pdf`. Both reconstructed PNG hashes matched the manifest.
+The request lists each source ID, filename, and caption field in image order
+and tells the model to use that order. The caption fields were empty for both
+crops because neither had a matched caption.
+
+The observed swap is a vision-model reasoning limitation. Correct payload
+ordering and valid citation labels establish evidence identity, while the
+model still has to assign the values it reads to the correct source. No
+application code changed, and this check made no provider requests.
+
+### Multimodal milestone closeout
+
+The local crop correction shipped as `bc2e21c`. The coordinated backup passed
+disposable restore verification. Pre-start and running mounts matched, and
+PostgreSQL row fingerprints, uploads, and Chroma files were preserved without
+a new backfill. All three health endpoints passed internally and on localhost,
+with correlated request IDs. The frontend was available for manual acceptance.
+
+The 49 focused visual Q&A tests passed. Offline checks verified complete axes
+and units on both wetland crops, excluded the neighboring turbidity chart,
+and checked highlight coordinates and saved provenance. In manual testing,
+automatic discovery returned May at 16 mg/L. Mixed synthesis correctly combined
+that chart with the 12 mg/L permit limit to report a 4 mg/L exceedance. Their
+saved version-3 manifests and citations matched the reproduced evidence.
+
+Cross-document reasoning did not pass manual acceptance. After the crop fix,
+the answer still swapped the gravel and reed-bed values with both images
+correctly ordered. Separate failed attempts were classified as rate limiting
+and invalid output. The logs do not establish a specific quota window or the
+exact invalid-output subtype. Figure discovery still depends on searchable
+labels and nearby text. Correct citations establish which evidence was supplied
+and selected. They do not establish that the model interpreted it correctly.
+A–C comparative retrieval performance remains unmeasured.
+
+The multimodal development milestone is closed under a feature freeze. The
+cross-document reasoning failure remains a documented limitation of the
+portfolio release. [Figure catalog design](figure-catalog.md) ·
+[Rollout and acceptance procedure](figure-catalog-rollout.md)
