@@ -29,7 +29,7 @@ from app.services.storage_service import storage_service
 from app.services.chat_service import ChatSessionNotFoundError, SessionCollectionMismatchError, get_owned_session
 import fitz
 
-from app.utils.visual_pdf import FigureRegion, figure_labels, inspect_figures, mentions_figure_caption, render_figure
+from app.utils.visual_pdf import FigureRegion, figure_labels, inspect_figures, mentions_figure_caption, prepare_figure
 
 
 _PICK_PAGE = "I couldn't identify a single reliable figure. Choose a PDF and its physical page in Ask about figures, then send the question again."
@@ -251,7 +251,7 @@ def _read_candidate(db, user_id, collection_id, document_id, page, question, *, 
             with fitz.open(stream=data, filetype="pdf") as pdf:
                 if not 1 <= page <= len(pdf):
                     return None
-                result = hit.region, render_figure(pdf[page - 1], hit.region)
+                result = prepare_figure(pdf[page - 1], hit.region)
         else:
             result = inspect_figures(data, page, question, explicit=explicit)
         if result is None:

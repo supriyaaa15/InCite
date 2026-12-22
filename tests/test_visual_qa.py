@@ -33,7 +33,7 @@ from app.models.chunk import Chunk
 from app.schemas.chat import ChatResponse, HistoricalCitation
 from app.services import figure_catalog, visual_qa
 from app.services.evidence_provenance import EvidenceManifest
-from app.utils.visual_pdf import inspect_figures
+from app.utils.visual_pdf import figure_regions, inspect_figures, prepare_figure
 
 
 def tile(color, width=460, height=250):
@@ -171,6 +171,50 @@ def test_catalog_can_discover_compact_figure_without_query_number():
     [(page, region, descriptor)] = figure_catalog.scan_figures(compact_raster_pdf())
     assert page == 1 and "Distribution by domain" in descriptor
     assert region.caption == "Figure 4: Distribution by domain."
+
+
+def wetland_chart_pdf(*, gravel=False):
+    """Reproduce the wetland acceptance charts without keeping PDF binaries in Git."""
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=612, height=792)
+
+        def plot(left, top, width, height, values, unit):
+            for value in (0, 4, 8, 12, 16):
+                y = top + height * (1 - value / 16)
+                page.draw_line((left, y), (left + width, y))
+                page.insert_text((left - 28, y + 4), str(value), fontsize=9)
+            page.insert_text((left - 15, top - 15), unit, fontsize=9)
+            for index, (value, label) in enumerate(zip(values, ("Winter", "Midsummer"))):
+                x = left + (index + 0.30) * width / 2
+                page.draw_rect((x, top + height * (1 - value / 16), x + width / 5, top + height),
+                               color=None, fill=(0.18, 0.45, 0.33))
+                page.insert_text((x - 5, top + height + 17), label, fontsize=10)
+
+        if gravel:
+            plot(125, 216, 332, 132, (12, 8), "mg/L")
+            plot(125, 446, 332, 132, (8, 12), "NTU")
+        else:
+            plot(118, 237, 338, 280, (12, 4), "mg/L")
+        left, top = (125, 216) if gravel else (118, 237)
+        page.draw_rect((left + 180, top - 24, left + 190, top - 17), color=None, fill=(0.18, 0.45, 0.33))
+        page.insert_text((left + 195, top - 17), "Nitrate samples", fontsize=9)
+        return pdf.tobytes()
+
+
+@pytest.mark.parametrize("gravel", [False, True])
+def test_wetland_crop_has_complete_scale_units_grid_and_legend(gravel):
+    with fitz.open(stream=wetland_chart_pdf(gravel=gravel), filetype="pdf") as pdf:
+        page = pdf[0]
+        original = min(figure_regions(page, "", catalog=True), key=lambda region: region.box[1])
+        corrected, image = prepare_figure(page, original)
+        assert corrected.box != original.box and image
+        box = fitz.Rect([value / 1000 for value in corrected.box])
+        words = set(page.get_text(clip=box).split())
+        assert {"0", "4", "8", "12", "16", "mg/L", "Winter", "Midsummer", "Nitrate", "samples"} <= words
+        assert box.y0 < (216 if gravel else 237)
+        assert fitz.Pixmap(image).width > 0
+        if gravel:
+            assert box.y1 < 420 and "NTU" not in words
 
 
 def test_scan_table_and_ambiguous_page_are_not_selected():
@@ -343,6 +387,36 @@ def test_mixed_manifest_restores_two_distinct_regions_on_one_page(workspace):
     ) for label in ("V2", "V1", "V3")]
     assert [item["visual_region"]["visual_id"] for item in public[:2]] == [figures[1].visual_id, figures[0].visual_id]
     assert "visual_region" not in public[2]
+
+
+def test_corrected_wetland_crop_matches_saved_citation_and_history(workspace, monkeypatch):
+    data = wetland_chart_pdf(gravel=True)
+    workspace.path.write_bytes(data)
+    with fitz.open(stream=data, filetype="pdf") as pdf:
+        original = min(figure_regions(pdf[0], "", catalog=True), key=lambda region: region.box[1])
+        corrected, expected_image = prepare_figure(pdf[0], original)
+    monkeypatch.setattr(figure_catalog, "find_figures", lambda *args: [
+        figure_catalog.FigureHit(workspace.document, 1, sha256(data).hexdigest(), original)])
+    monkeypatch.setattr(visual_qa.retrieval_service, "retrieve", lambda *args, **kwargs: [])
+    provider = Mock(return_value=SimpleNamespace(
+        content='{"answer":"Nitrate fell from 12 to 8 mg/L.","supported":true,"used_source_ids":["V1"]}'))
+    monkeypatch.setattr(visual_qa, "get_llm", lambda _: SimpleNamespace(synthesize_visual_once=provider))
+    response = post(workspace, page=None, message="How far did gravel-bed nitrate fall?")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    [citation] = result["citations"]
+    assert citation["visual_region"]["box"] == list(corrected.box)
+    with Session(workspace.engine) as db:
+        row = db.get(Message, UUID(result["assistant_message_id"]))
+        [figure] = row.evidence_manifest["figures"]
+        assert row.evidence_manifest["version"] == 3
+        assert figure["region"] == list(corrected.box) and figure["region"] != list(original.box)
+        assert figure["document_sha256"] == sha256(data).hexdigest()
+        assert figure["image_sha256"] == sha256(expected_image).hexdigest()
+        assert figure["visual_id"] == citation["visual_region"]["visual_id"]
+    assert provider.call_args.args[1][0][-1] == expected_image
+    history = workspace.client.get(f"/sessions/{result['session_id']}/messages").json()
+    assert history[-1]["citations"] == [citation]
 
 
 def test_mixed_vision_adapter_builds_one_ordered_payload(monkeypatch):

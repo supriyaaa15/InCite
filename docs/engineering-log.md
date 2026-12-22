@@ -1794,3 +1794,68 @@ The focused verification and scoring suites passed all 54 tests before the
 live regression check. The closeout reviewed those results without rerunning
 the suites. The internal assessor remains disabled by default and the normal
 answer-generation path is unchanged.
+
+### Collection-wide multimodal local rollout
+
+Deployed the audited `incite:multimodal-e8b7688` image on the local Compose
+project. The previous Release 3 image and compatible Compose overrides were
+retained. The app was already stopped, and we started the existing PostgreSQL
+container without recreating it. A fresh coordinated backup captured PostgreSQL,
+uploads, Chroma, and the private runtime configuration before the backfill.
+Disposable verification matched PostgreSQL row fingerprints and restored
+revision, upload and Chroma archive inventories and checksums, and Chroma SQLite
+and full-text index integrity. The previous Release 3 runtime passed its health
+checks against the restored copies.
+
+The unstarted candidate passed immutable-image and mount verification. The
+one-shot backfill ran with the application offline. It completed for all 57
+eligible documents and published 1,883 figure records in 17 collection
+namespaces. The 20 existing text collections and their 5,543 indexed passages
+matched their pre-backfill fingerprints. PostgreSQL row fingerprints, evidence
+manifests, and upload checksums also matched after startup. The PostgreSQL
+container identity and Alembic revision `f6a7b8c9d0e1` were preserved. No live
+database migration was needed.
+
+Instrumented readiness took 28.656 seconds after launch. All three health
+endpoints returned HTTP 200 internally and on localhost. Their request IDs
+matched structured completion events, and the running mounts matched the
+pre-start snapshot. Vite served the committed workspace at
+`http://localhost:5173/`, and the backend accepted that frontend origin.
+Visual Q&A remains consented per message. No live generation requests were
+made during the rollout.
+
+The six manual acceptance checks cover discovery, cross-document comparison,
+mixed evidence, region highlighting, backfilled uploads, and ordinary text
+Q&A. None of the prepared fictional fixtures was already uploaded, so the
+fictional existing-document case still requires that prerequisite. The
+existing-document backfill itself was verified through completion markers.
+Live manual acceptance is pending. A–C comparative retrieval performance
+remains unmeasured. [Rollout and acceptance procedure](figure-catalog-rollout.md)
+
+### Chart scale preservation in visual evidence
+
+The saved cross-document wetland comparison selected both intended nitrate
+plots. Re-rendering their stored regions reproduced the transmitted PNG hashes.
+The regions retained the bars and season labels, but neither included a full
+numeric axis tick or the `mg/L` unit. The original plots show gravel nitrate
+falling from 12 to 8 mg/L and reed-bed nitrate falling from 12 to 4 mg/L.
+
+The shared figure renderer now recognizes regularly spaced grid lines anchored
+in a detected vector plot. It uses nearby aligned ticks, axis units, and
+unambiguous swatch-and-label legends to expand the crop within a fixed margin.
+It retains the original region when ownership of the extra area is uncertain
+or the expansion would encroach on another figure. Raster crop handling and
+rendering budgets are preserved.
+
+The catalog retains its original locator boxes. Both automatic and manual
+requests refine them at render time and pass the same final coordinates to the
+PNG renderer, citation overlay, and version-3 evidence manifest. Existing
+catalogs require no backfill. Saved citations and historical manifests keep
+their original regions and hashes.
+
+Offline checks passed all 49 visual Q&A tests. The local candidate rendered both
+original fictional wetland PDFs with the full scales and units, and the gravel
+crop excluded the turbidity subplot. Regression fixtures checked swatch legends
+and citation restoration. The frontend highlight helper verified both candidate
+coordinates against their PDF bytes and projected them at 1× and 2× zoom.
+The candidate was prepared for review without a rollout or provider calls.

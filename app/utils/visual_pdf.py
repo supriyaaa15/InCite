@@ -17,6 +17,9 @@ _FIGURE_LABEL = re.compile(r"\b(?:fig(?:ure)?\.?|chart|diagram)\s+([0-9]+(?:\.[0
 _CAPTION_SEPARATOR = re.compile(r"[.:]\s")
 _COMPACT_RASTER_MIN_AREA = 0.025
 _STOP = set("a an and are about at by can chart diagram do does figure fig graph how in is it of on or show tell the this to was what when where which who with you".split())
+_TICK = re.compile(r"^[+\-−]?(?:\d[\d,.]*|\.\d+)(?:[eE][+\-]?\d+)?%?$")
+_UNIT = re.compile(r"(?:%|°|\b(?:mg|µg|g|kg|mL|km|m|s|ms|Hz|NTU|ppm|ppb)\b|\b\w+/\w+\b)")
+_CHART_MARGIN = 80
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,112 @@ def figure_regions(page, question, *, catalog=False):
     return matches
 
 
+def _grid(page_drawings, crop):
+    """Find regularly spaced horizontal grid lines anchored inside this crop."""
+    groups = {}
+    for path in page_drawings:
+        for item in path["items"]:
+            if item[0] != "l":
+                continue
+            a, b = item[1:]
+            left, right = sorted((a.x, b.x))
+            if abs(a.y - b.y) <= 0.5 and min(right, crop.x1) - max(left, crop.x0) >= 0.65 * crop.width:
+                groups.setdefault((round(left), round(right)), set()).add(round((a.y + b.y) / 2, 1))
+    matches = []
+    for (left, right), values in groups.items():
+        lines = sorted(y for y in values if crop.y0 - _CHART_MARGIN <= y <= crop.y1 + _CHART_MARGIN)
+        for index in range(len(lines) - 2):
+            step = lines[index + 1] - lines[index]
+            if step < 5:
+                continue
+            stop = index + 2
+            while stop < len(lines) and abs(lines[stop] - lines[stop - 1] - step) <= max(1.5, 0.1 * step):
+                stop += 1
+            grid = lines[index:stop]
+            anchors = sum(crop.y0 <= y <= crop.y1 for y in grid)
+            if len(grid) >= 3 and anchors >= 2:
+                matches.append((anchors, len(grid), left, right, grid))
+    if not matches:
+        return None
+    matches.sort(key=lambda match: match[:2], reverse=True)
+    if len(matches) > 1 and matches[0][:2] == matches[1][:2] and matches[0][2:] != matches[1][2:]:
+        return None
+    return matches[0][2:]
+
+
+def _chart_region(page, region):
+    original = fitz.Rect([value / 1000 for value in region.box])
+    images = [fitz.Rect(image["bbox"]) for image in page.get_image_info()]
+    if any((box & original).get_area() > 0.60 * original.get_area() for box in images):
+        return region
+    paths = page.get_drawings()
+    if sum(len(path["items"]) for path in paths) > 240:
+        return region
+    grid = _grid(paths, original)
+    if grid is None:
+        return region
+    left, right, lines = grid
+    top, bottom = lines[0], lines[-1]
+    words = page.get_text("words", flags=fitz.TEXTFLAGS_TEXT)
+    ticks = [(box, level) for x0, y0, x1, y1, value, *_ in words if _TICK.fullmatch(value)
+             for box in [fitz.Rect(x0, y0, x1, y1)]
+             for level in lines
+             if (left - 52 <= x0 < x1 <= left + 2 or right - 2 <= x0 < x1 <= right + 52)
+             and abs((y0 + y1) / 2 - level) <= max(5, box.height * 0.6)]
+    if len({level for _, level in ticks}) < 2:
+        return region
+
+    expanded = original | fitz.Rect(left, top, right, bottom)
+    for box, _ in ticks:
+        expanded |= box
+    # Capture the unit near an axis. Keep the crop local rather than pulling in
+    # text from the surrounding page or the title of the next plot.
+    for x0, y0, x1, y1, value, *_ in words:
+        by_axis = left - 52 <= x0 <= left + 36 or right - 36 <= x0 <= right + 52
+        above_grid = top - 44 <= y0 and y1 <= top + 4
+        beside_grid = top <= y0 <= bottom and (x1 <= left + 2 or x0 >= right - 2)
+        if by_axis and (above_grid or beside_grid) and _UNIT.search(value):
+            expanded |= fitz.Rect(x0, y0, x1, y1)
+
+    # A small colored swatch and a short, aligned text line identify an external
+    # legend entry. A vertical corridor limits association to this chart.
+    text_lines = [fitz.Rect(line["bbox"]) for block in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]
+                  for line in block.get("lines", ()) if line.get("spans")]
+    for path in paths:
+        swatch = fitz.Rect(path["rect"])
+        if not path.get("fill") or not (3 <= swatch.width <= 24 and 3 <= swatch.height <= 18):
+            continue
+        if not (top - 32 <= swatch.y0 <= swatch.y1 <= bottom + 28
+                and left - 40 <= swatch.x0 <= right + 50):
+            continue
+        text_box = fitz.Rect(swatch.x1, swatch.y0 - 9, swatch.x1 + 115, swatch.y1 + 9)
+        candidates = [line for line in text_lines if text_box.contains(line)]
+        if len(candidates) == 1:
+            label = candidates[0]
+            if 0 <= label.x0 - swatch.x1 <= 12 and abs((label.y0 + label.y1 - swatch.y0 - swatch.y1) / 2) <= 7:
+                expanded |= swatch | label
+
+    bounds = page.rect * page.derotation_matrix
+    expanded = (expanded + (-2, -2, 2, 2)) & bounds
+    limit = original + (-_CHART_MARGIN, -_CHART_MARGIN, _CHART_MARGIN, _CHART_MARGIN)
+    if not limit.contains(expanded) or expanded.get_area() > 0.76 * bounds.get_area():
+        return region
+    neighbors = [fitz.Rect(box) for box in page.cluster_drawings(drawings=paths, x_tolerance=18, y_tolerance=18)]
+    neighbors.extend(images)
+    for box in neighbors:
+        if (not box.is_empty and not box.intersects(original) and box.intersects(expanded)
+                and min(box.width, box.height) >= 30):
+            return region
+    return FigureRegion(tuple(round(value * 1000) for value in expanded), region.caption, region.score)
+
+
+def prepare_figure(page, region):
+    """Use one final box for the crop, its citation, and its evidence identity."""
+    with _pdf_text_lock:
+        region = _chart_region(page, region)
+    return region, render_figure(page, region)
+
+
 def render_figure(page, region):
     clip = fitz.Rect([value / 1000 for value in region.box]) * page.rotation_matrix
     clip &= page.rect
@@ -140,14 +249,15 @@ def render_figure(page, region):
 
 def inspect_figures(pdf_bytes, page_number, question, *, explicit):
     """Return a unique best local match and its image, or no candidate."""
-    with _pdf_text_lock, fitz.open(stream=pdf_bytes, filetype="pdf") as pdf:
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as pdf:
         if not 1 <= page_number <= pdf.page_count:
             return None
         page = pdf[page_number - 1]
-        regions = sorted(figure_regions(page, question), key=lambda region: -region.score)
+        with _pdf_text_lock:
+            regions = sorted(figure_regions(page, question), key=lambda region: -region.score)
         if not regions or (not explicit and not regions[0].score):
             return None
         if len(regions) > 1 and regions[0].score == regions[1].score:
             return (regions[0], None) if not explicit else None
         region = regions[0]
-        return region, render_figure(page, region)
+        return prepare_figure(page, region)
