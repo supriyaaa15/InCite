@@ -107,7 +107,7 @@ Confirm the database revision matches the head before starting the upgraded
 process. Verify readiness and that due cleanup resumes. The Docker command
 explicitly sets `--workers 1`, which overrides `WEB_CONCURRENCY`. Supply runtime
 configuration at deployment time. The Docker build context excludes local
-configuration and runtime artifacts. See the [deployment steps](../../README.md#deployment-and-upgrades).
+configuration and runtime artifacts. See the [deployment steps](../architecture.md#deployment).
 Set `DELETION_CLEANUP_ENABLED=false` to pause physical cleanup while retaining
 ordinary logical deletion requests.
 

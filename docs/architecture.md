@@ -1,6 +1,8 @@
 # InCite architecture
 
-The [HTTP API](api.md), [database schema](database.md), and [deployment guide](../README.md#deployment-and-upgrades) document the current implementation.
+[Local setup](../README.md#run-locally) · [HTTP API](api.md) · [Database schema](database.md) · [Deployment](#deployment)
+
+![InCite system overview from browser and API through PDF indexing, hybrid retrieval, and cited text and visual answers](architecture-overview.svg)
 
 ## Application and storage
 
@@ -324,7 +326,8 @@ The message insert commits provenance and citations together. Migration
 `f6a7b8c9d0e1` extends `e5f6a7b8c9d0` with one nullable JSON column.
 Historical rows retain null with no provenance backfill. Downgrade drops
 provenance while preserving message content. Migration verification used
-disposable PostgreSQL. The live database has yet to receive this revision.
+disposable PostgreSQL. The local Release 3 rollout applied and verified this
+revision. See the [rollout record](engineering-log.md#release-3-manual-acceptance-and-feature-freeze).
 
 The internal resolver reads PostgreSQL and requires the full original passage
 set, matching fingerprints, and ready documents in an active owned collection.
@@ -379,7 +382,7 @@ QA, comparison, and recommendation use the same eligibility checks. QA filters e
 
 After collection and session authorization, a small whole-message allowlist answers standalone greetings, thanks, farewells, and InCite capability questions with fixed text. Both turns are saved in chat history. These replies use no retrieval or provider, create no retrieval log, and return no sources or suggestions. The response sets `is_conversational` so the workspace leaves the previous source selection in place. The composer still requires a ready PDF.
 
-Prompts use fresh evidence for document claims. The service reads up to 30 earlier user messages and keeps the latest three substantive messages in chronological order. Recognized conversational turns and all assistant replies remain available in the authorized transcript and are excluded from prompts. Empty eligible evidence yields the shared insufficient-context response without a Groq call.
+Prompts use fresh evidence for document claims. The service reads up to 30 earlier user messages and keeps up to three substantive turns in chronological order. Standalone Q&A prompts omit earlier questions. Wording that signals a follow-up can include those turns for context. Recognized conversational turns and all assistant replies remain available in the authorized transcript and are excluded from prompts. Empty eligible evidence yields the shared insufficient-context response without a Groq call.
 
 ## Deletion and recovery
 
@@ -535,6 +538,21 @@ checking history before resending when the save outcome is uncertain. Request
 references on failed replies are live-only. Operational logging does not
 provide cross-restart tracing, log retention, or idempotent chat submission.
 Provider attempts use direct connections with a fresh HTTP client per attempt.
+
+## Running tests
+
+Use a Python 3.11 virtual environment with the project's requirements and
+`pytest==8.3.5` installed. From the repository root in PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -B -s scripts/run_phase1a_integration.py --unit
+.\.venv\Scripts\python.exe -B -s scripts/run_phase1a_integration.py
+```
+
+The second command requires Docker Desktop's Linux engine. Add `--pull` if
+the `postgres:16` image is unavailable locally. The integration runner starts
+disposable PostgreSQL and Chroma storage, uses synthetic inputs and a mocked
+Groq client, and removes its test container after the run.
 
 ## Known limits and future proposals
 

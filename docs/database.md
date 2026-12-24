@@ -22,4 +22,4 @@ A non-null `delete_requested_at` excludes a document or collection from active u
 
 The database foreign keys use `ON DELETE CASCADE`. The worker uses that cascade to remove chunks when purging a document row. The collection HTTP delete route archives its row, and the worker sets `cleanup_completed_at` after cleanup. The collection row, sessions, messages, citations, and query logs remain in PostgreSQL. Deleting a session removes its messages and their query logs. SQL cascades alone do not clean up the filesystem or Chroma. See [ADR 002](decisions/002-reliable-deletion-lifecycle.md).
 
-Apply and verify Alembic migrations before starting upgraded application processes. See the [upgrade procedure](../README.md#deployment-and-upgrades).
+Apply and verify Alembic migrations before starting upgraded application processes. See the [upgrade procedure](architecture.md#deployment).

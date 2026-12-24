@@ -226,7 +226,7 @@ The final interface passed the production build and mocked Chrome checks at
 earlier integrated run logged a non-blocking Chroma/PostHog telemetry warning.
 Mobile navigation and drawers were exercised in Chrome's emulated viewport. Native mobile keyboards,
 screen-reader interaction, and live-provider behavior remain unverified for
-this release. The [screenshot gallery](../README.md#interface-gallery) uses
+this release. The [screenshot gallery](screenshots/) uses
 separate fictional fixtures. See the
 [engineering log](engineering-log.md#ui-redesign-release-verification) for
 details.

@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 722" width="1040" height="722" role="img" aria-labelledby="title desc">
+  <title id="title">InCite architecture</title>
+  <desc id="desc">The frontend exchanges requests and cited answers with FastAPI. PDF ingestion stores the original and indexes text passages in ChromaDB. When visual Q&amp;A is enabled, ingestion also indexes figure descriptions separately. PostgreSQL tracks ownership and document eligibility. Independent BM25 and MiniLM hybrid searches retrieve passages and figure descriptions. Ordinary text generation uses passages. The consented automatic visual route combines passages with up to two original PDF crops. Manual PDF page selection uses the chosen crop. PostgreSQL saves conversation history, citations, and evidence provenance for supported answers. Citation links open the original PDF page and can highlight its figure region.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+      <path d="M0 0L7 3.5L0 7Z" fill="#557263"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: #21382d; }
+    .title { font-size: 18px; font-weight: 700; }
+    .label { font-size: 16px; font-weight: 650; }
+    .note { font-size: 13px; fill: #40584b; }
+    .panel { fill: #edf2ec; stroke: #cbd8cf; }
+    .step { fill: #fffdf8; stroke: #a9c2b1; }
+    .store { fill: #e0ebe2; stroke: #a1baa8; }
+    .line { fill: none; stroke: #557263; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow); }
+    .join { marker-end: none; }
+    .optional { stroke-dasharray: 4 4; }
+    .dark { fill: #244639; }
+    .white { fill: #f7faf6; }
+    .soft { fill: #d9e9de; }
+  </style>
+  <rect x="1" y="1" width="1038" height="720" rx="18" fill="#f8faf6" stroke="#afc2b4"/>
+  <rect class="panel" x="24" y="112" width="326" height="577" rx="12"/>
+  <rect class="panel" x="365" y="112" width="651" height="577" rx="12"/>
+  <text class="title" x="46" y="144">Document ingestion</text>
+  <text class="title" x="386" y="144">Query pipeline</text>
+
+  <path class="line" marker-start="url(#arrow)" d="M326 56H386"/>
+  <path class="line" d="M455 86V101H300V166"/>
+  <path class="line" d="M690 86V166"/>
+  <path class="line" d="M185 226V250"/>
+  <path class="line" d="M185 326V350"/>
+  <path class="line" d="M326 193H337V470H326"/>
+  <path class="line" d="M48 380H36V560H48"/>
+  <path class="line" d="M185 508V530"/>
+  <path class="line" d="M326 550H357V244H529V261"/>
+  <path class="line join" d="M529 244H690V226"/>
+  <path class="line optional" d="M690 244H851V261"/>
+  <path class="line" d="M529 339V370"/>
+  <path class="line optional" d="M851 339V370"/>
+  <path class="line optional" d="M994 196H1005V400H994"/>
+  <path class="line" d="M529 430V477"/>
+  <path class="line optional" d="M672 400H690V505H708"/>
+  <path class="line optional" d="M851 430V477"/>
+  <path class="line" d="M529 541V606"/>
+  <path class="line optional" d="M851 553V606"/>
+  <path class="line" d="M386 641H326"/>
+
+  <rect class="dark" x="44" y="26" width="282" height="60" rx="8"/>
+  <text class="label white" x="60" y="50">React frontend</text>
+  <text class="note soft" x="60" y="71">Research workspace and PDF.js reader</text>
+
+  <rect class="dark" x="386" y="26" width="608" height="60" rx="8"/>
+  <text class="label white" x="402" y="50">FastAPI backend</text>
+  <text class="note soft" x="402" y="71">Authorization, uploads and chat</text>
+
+  <rect class="store" x="48" y="166" width="278" height="60" rx="8"/>
+  <text class="label" x="64" y="190">Original PDF storage</text>
+  <text class="note" x="64" y="211">Page views and on-demand crops</text>
+
+  <rect class="step" x="48" y="250" width="278" height="76" rx="8"/>
+  <text class="label" x="64" y="274">PDF extraction</text>
+  <text class="note" x="64" y="295">Native text and selective English OCR</text>
+  <text class="note" x="64" y="313">Reading order and table rows</text>
+
+  <rect class="step" x="48" y="350" width="278" height="60" rx="8"/>
+  <text class="label" x="64" y="374">Text chunks + MiniLM</text>
+  <text class="note" x="64" y="395">Passages with physical page references</text>
+
+  <rect class="step" x="48" y="432" width="278" height="76" rx="8"/>
+  <text class="label" x="64" y="456">Figure catalog + MiniLM</text>
+  <text class="note" x="64" y="477">Captions, headings and labels · opt-in</text>
+  <text class="note" x="64" y="495">Document, physical page and region</text>
+
+  <rect class="store" x="48" y="530" width="278" height="60" rx="8"/>
+  <text class="label" x="64" y="554">ChromaDB</text>
+  <text class="note" x="64" y="575">Separate passage and figure indexes</text>
+
+  <rect class="store" x="48" y="606" width="278" height="76" rx="8"/>
+  <text class="label" x="64" y="630">PostgreSQL</text>
+  <text class="note" x="64" y="649">Ownership, document state and history</text>
+  <text class="note" x="64" y="667">Saved citations and evidence provenance</text>
+
+  <rect class="step" x="386" y="166" width="608" height="60" rx="8"/>
+  <text class="label" x="402" y="190">Collection scope</text>
+  <text class="note" x="402" y="211">PostgreSQL filters for owned, eligible documents</text>
+
+  <rect class="step" x="386" y="261" width="286" height="78" rx="8"/>
+  <text class="label" x="402" y="285">Text hybrid retrieval</text>
+  <text class="note" x="402" y="306">BM25 and MiniLM vectors fused by RRF</text>
+  <text class="note" x="402" y="324">Text follow-up rewriting when applicable</text>
+
+  <rect class="step" x="708" y="261" width="286" height="78" rx="8"/>
+  <text class="label" x="724" y="285">Independent figure retrieval</text>
+  <text class="note" x="724" y="306">BM25 and MiniLM vectors fused by RRF</text>
+  <text class="note" x="724" y="324">Search the collection’s figure catalog</text>
+
+  <rect class="step" x="386" y="370" width="286" height="60" rx="8"/>
+  <text class="label" x="402" y="394">Select text evidence</text>
+  <text class="note" x="402" y="415">Relevant passages from eligible PDFs</text>
+
+  <rect class="step" x="708" y="370" width="286" height="60" rx="8"/>
+  <text class="label" x="724" y="394">Crop original PDFs</text>
+  <text class="note" x="724" y="415">Up to two figures · manual page fallback</text>
+
+  <rect class="step" x="386" y="477" width="286" height="64" rx="8"/>
+  <text class="label" x="402" y="501">Text generation · Groq</text>
+  <text class="note" x="402" y="522">Question and selected passages</text>
+
+  <rect class="step" x="708" y="477" width="286" height="76" rx="8"/>
+  <text class="label" x="724" y="501">Visual synthesis · Groq</text>
+  <text class="note" x="724" y="522">With consent, mix passages and crops</text>
+  <text class="note" x="724" y="540">Manual selection uses the chosen crop</text>
+
+  <rect class="dark" x="386" y="606" width="608" height="66" rx="8"/>
+  <text class="label white" x="402" y="630">Answers and citations</text>
+  <text class="note soft" x="402" y="651">Open the original PDF page and highlight cited figure regions</text>
+  <path class="line optional" d="M386 704H413"/>
+  <text class="note" x="423" y="708">Optional visual route · automatic search or manual PDF page</text>
+</svg>

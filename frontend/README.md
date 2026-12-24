@@ -4,7 +4,7 @@ The React and Vite app provides sign-in, registration, collections, PDF uploads 
 
 ## Local setup
 
-Start the FastAPI backend using the [repository setup steps](../README.md#installation--startup). From the repository root:
+Start the FastAPI backend using the [repository setup steps](../README.md#run-locally). From the repository root:
 
 ```bash
 cd frontend

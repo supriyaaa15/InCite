@@ -87,9 +87,24 @@ Use identical questions, index versions, eligibility checks, and retrieval depth
 - **Precision@5** divides relevant hits by five, including unfilled slots.
 - **MRR@5** averages the reciprocal rank of the first relevant hit in the top five. A miss contributes zero.
 
-Use the [benchmark CLI](../README.md#running-the-retrieval-benchmark) with approved labeled inputs. Use a separate single-mode run for vector and hybrid. The comparison flag runs all three modes. The runner requires a depth of at least five and rejects logged retrieval failures and unexpected fallbacks. A valid empty result is a miss. The two-mode held-out pilot used a separate discovery run, then scored the saved rankings after checking every returned label.
+Use the [benchmark CLI](#benchmark-cli) with approved labeled inputs. Use a separate single-mode run for vector and hybrid. The comparison flag runs all three modes. The runner requires a depth of at least five and rejects logged retrieval failures and unexpected fallbacks. A valid empty result is a miss. The two-mode held-out pilot used a separate discovery run, then scored the saved rankings after checking every returned label.
 
 Record cold and warm latency separately on the same hardware. Warm each mode and rotate the mode order for paired timing. Record query count alongside nearest-rank p50 and p95. Keep returned IDs and per-question results outside Git. See [ADR 007](decisions/007-hybrid-retrieval-default.md) for the provisional findings.
+
+## Hybrid versus vector on held-out questions
+
+The same three PDFs were used for the pilot and the 12 questions held out
+at the question level. Hybrid found at least one relevant top-five result
+for 12 of 12 questions, compared with 9 of 12 for vector search alone.
+Those are question-level hit counts. Recall@5, which measures the fraction
+of labeled relevant chunks retrieved per question, was 91.7% for hybrid
+and 70.8% for vector.
+
+Relevance judgments were AI-assisted and provisional, with zero
+human-reviewed questions. The comparison covers retrieval over a familiar
+corpus. Document-level generalization and generated-answer accuracy
+remain unverified. See the [hybrid retrieval decision](decisions/007-hybrid-retrieval-default.md)
+for the comparison protocol and latency caveats.
 
 ## Retrieval depth sensitivity
 
@@ -279,3 +294,44 @@ The pilot was too easy to show a recall gain. It also used a small synthetic
 corpus and initial judgments rather than independent human review. It does
 not establish answer quality or broader retrieval utility. Expansion remains
 disabled by default.
+
+## Benchmark CLI
+
+Use the project Python environment from the repository root with
+`DATABASE_URL` and `CHROMA_PERSIST_PATH` pointing to the same approved
+disposable corpus and index. For native execution, use a database address
+and Chroma path reachable from the host. The packaged Compose application
+image contains neither benchmark scripts nor evaluation data.
+
+```bash
+python scripts/benchmark_retrieval_chunk.py --compare --questions path/to/labeled-questions.json
+python scripts/benchmark_retrieval_chunk.py --mode hybrid --questions path/to/labeled-questions.json
+```
+
+## Historical local benchmarks
+
+These are historical measurements from local labeled datasets. The historical notes record a BGE embedding baseline. The current configuration uses MiniLM and PostgreSQL eligibility filtering. The complete labeled inputs and raw run artifacts are unavailable in this checkout's tracked files, and the UI release did not rerun these benchmarks.
+
+The earlier human-authored set had 30 locally labeled questions. The synthetic set used Ollama with `qwen2.5:3b` to generate questions from stored chunks. That procedure favors questions aligned with the source wording and limits comparisons with independent user questions.
+
+### Human-Authored Benchmark ($n = 30$)
+
+| Retrieval Configuration | Recall@1 | Recall@3 | Recall@5 | MRR | p95 Latency |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Vector-only Baseline** | 16.9% | 33.3% | 50.6% | 0.492 | **104 ms** |
+| **Hybrid (BM25 + Vector + RRF)** | **26.4%** | **51.7%** | **66.4%** | **0.661** | **124 ms** |
+| **Hybrid + Reranker** | 22.5% | 45.8% | 64.2% | 0.593 | 2,118 ms |
+
+### Synthetic Benchmark ($n = 527$)
+
+| Retrieval Configuration | Recall@1 | Recall@3 | Recall@5 | MRR | p95 Latency |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Vector-only Baseline** | 43.6% | 61.5% | 65.8% | 0.527 | **89 ms** |
+| **Hybrid (BM25 + Vector + RRF)** | 57.3% | 76.7% | 83.5% | 0.675 | **122 ms** |
+| **Hybrid + Reranker** | **63.2%** | **83.5%** | **89.8%** | **0.737** | 2,606 ms |
+
+### Historical interpretation
+
+- In these runs, hybrid retrieval improved Recall@3 and MRR on both datasets and increased p95 latency by 20 ms on the human set and 33 ms on the synthetic set.
+- Reranking reduced these relevance metrics on the human set and improved them on the synthetic set. It increased p95 latency in both runs.
+- The current code defaults to `hybrid`. Set `RETRIEVAL_MODE=vector` for vector-only retrieval or `RETRIEVAL_MODE=hybrid_rerank` to opt into reranking.
