@@ -4,17 +4,9 @@ The React and Vite app provides sign-in, registration, collections, PDF uploads 
 
 ## Local setup
 
-Start the FastAPI backend using the [repository setup steps](../README.md#run-locally). From the repository root:
+Use the [repository setup steps](../README.md#run-locally) to start both services. The client defaults to `http://localhost:8000` for the API. Set `VITE_API_BASE_URL` before starting Vite or building if your backend uses another origin. Include the frontend origin in the backend's `ALLOWED_ORIGINS`. Vite exposes `VITE_` values to browsers, so use this variable for the public API URL only.
 
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Open [http://localhost:5173](http://localhost:5173). The client defaults to `http://localhost:8000` for the API. Set `VITE_API_BASE_URL` before starting Vite or building if your backend uses another origin. Include the frontend origin in the backend's `ALLOWED_ORIGINS`. Vite exposes `VITE_` values to browsers, so use this variable for the public API URL only.
-
-Run `npm run build` to produce `dist/`. The checked-in Vercel rewrite serves the SPA entry point for client-side routes.
+Run `npm run build` to produce `dist/`.
 
 ## Source layout
 

@@ -1904,3 +1904,48 @@ The multimodal development milestone is closed under a feature freeze. The
 cross-document reasoning failure remains a documented limitation of the
 portfolio release. [Figure catalog design](figure-catalog.md) ·
 [Rollout and acceptance procedure](figure-catalog-rollout.md)
+
+## Repository simplification
+
+Retired the internal answer verifier, optional corpus-aware query expansion,
+and CrossEncoder reranking. The experiments addressed useful questions, but
+their measured outcomes did not justify maintaining separate runtime paths
+for this portfolio project. Saved outcomes, standalone fixtures, the offline
+verification scorer, and ADR 007 remain available. The [codebase guide](codebase-guide.md#retired-experiments)
+records the historical revisions and the limits of payload fingerprint reproduction.
+
+Hybrid MiniLM and BM25 retrieval still fuse ranks with RRF. Vector-only mode
+remains available for comparisons, and deterministic contextual rewriting,
+figure discovery, mixed-evidence synthesis, and historical evidence readers
+remain active. Existing manifests and migrations require no change.
+Installations using the retired retrieval mode must select hybrid or vector.
+HTTPX is now declared at the already resolved 0.28.1 version because the
+provider adapter imports it directly. The existing MiniLM and frontend
+dependency stacks are retained.
+
+Removed the obsolete ingestion debug runner and wrapper, dead styles,
+deployment configuration, and unlinked legacy assets. The portfolio images
+and diagram remain available. The [codebase guide](codebase-guide.md)
+describes the current execution paths and where to start reading.
+
+Offline verification on Windows used Python 3.11 and a disposable PostgreSQL
+16/Chroma run with mocked provider calls. The unit suite passed 505 checks
+and skipped one Tesseract runtime check. The integration suite passed 83
+and failed two checks. The collection-rename assertion compared GET and
+PATCH response shapes and encountered the GET-only visual capability field.
+The rename mismatch reproduced on the unchanged `7fc3182` revision. The
+busy-collection cleanup assertion found the later document still present
+after the second cleanup pass. It passed in the two-case baseline rerun and
+in a focused rerun on the cleanup tree. The earlier failure at the same
+assertion on `3ff0b56` is recorded above.
+The Vite build passed with the existing PDF.js
+chunk-size warning. No live generation or model experiments were run.
+
+
+Final review corrected the collection rename test to check the two published
+response contracts. GET returns the collection detail and visual capability
+flag. PATCH returns the collection summary used by the library. The test
+still checks the unchanged document list, sessions, paths, and vectors.
+All five targeted rename, ownership, and deletion-order cases passed with
+disposable PostgreSQL and Chroma. The cleanup scheduling test remains in the
+suite. Its full-run failure and isolated passes are recorded above.

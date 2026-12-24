@@ -34,7 +34,8 @@ Register and login are public. Register returns 409 for an existing email. Login
 | --- | --- | --- |
 | `POST /collections` | `name` (1–200 characters) | 201 with a collection |
 | `GET /collections` | List the caller's active collections | 200 with an array of collections |
-| `GET /collections/{collection_id}` | Read an active collection | 200 with a collection |
+| `GET /collections/{collection_id}` | Read an active collection | 200 with a collection and `visual_qa_enabled` |
+| `PATCH /collections/{collection_id}` | Rename an active collection with a trimmed `name` of 1?200 characters | 200 with the updated collection |
 | `DELETE /collections/{collection_id}` | Record a deletion request | 202 while pending, 204 after cleanup |
 
 A collection response contains `id`, `name`, and `created_at`. Active routes return 404 for missing, foreign, or archived collections.

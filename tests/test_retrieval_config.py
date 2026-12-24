@@ -18,9 +18,7 @@ def test_retrieval_mode_defaults_to_hybrid(monkeypatch):
     [
         ("vector", "vector"),
         ("hybrid", "hybrid"),
-        ("hybrid_rerank", "hybrid_rerank"),
         ("HYBRID", "hybrid"),
-        ("Hybrid_Rerank", "hybrid_rerank"),
     ],
 )
 def test_valid_retrieval_mode_environment_overrides(monkeypatch, override, expected):
@@ -28,10 +26,10 @@ def test_valid_retrieval_mode_environment_overrides(monkeypatch, override, expec
     assert load_settings().RETRIEVAL_MODE == expected
 
 
-@pytest.mark.parametrize("override", ["", " ", "hybird", "unknown"])
+@pytest.mark.parametrize("override", ["", " ", "hybird", "unknown", "hybrid_rerank"])
 def test_invalid_retrieval_mode_reports_accepted_values(monkeypatch, override):
     monkeypatch.setenv("RETRIEVAL_MODE", override)
     with pytest.raises(ValidationError) as exc:
         load_settings()
     assert exc.value.errors()[0]["loc"] == ("RETRIEVAL_MODE",)
-    assert all(mode in str(exc.value) for mode in ("vector", "hybrid", "hybrid_rerank"))
+    assert all(mode in str(exc.value) for mode in ("vector", "hybrid"))

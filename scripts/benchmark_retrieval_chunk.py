@@ -10,8 +10,8 @@ Primary evaluation:
 Optional secondary evaluation:
   - Top-1 / Top-3 / Top-5 document hit rate when expected_documents is present.
 
-The benchmark can run vector, hybrid (BM25+RRF), or hybrid with reranking,
-or compare all three on the same labeled question set.
+The benchmark can run vector-only or hybrid (BM25+RRF) retrieval,
+or compare both on the same labeled question set.
 
 Pass a labeled JSON file with --questions:
     [
@@ -369,7 +369,6 @@ def _write_markdown_report(
     top_k: int,
     vec_agg: dict | None,
     hyb_agg: dict | None,
-    rerank_agg: dict | None,
     n_questions: int,
 ) -> None:
     from app.core.config import settings
@@ -385,54 +384,11 @@ def _write_markdown_report(
     lines.append("- Primary ground truth: exact answer-bearing chunk IDs")
     lines.append(f"- Embedding model: `{settings.EMBEDDING_MODEL}`")
     lines.append(f"- BM25 RRF k: {settings.BM25_RRF_K}")
-    lines.append(f"- Reranker model: `{settings.RERANKER_MODEL}`")
-    lines.append(f"- Reranker pool k: {settings.RERANK_POOL_K}")
     lines.append("")
     lines.append("## Primary: Chunk-level retrieval")
     lines.append("")
 
-    if vec_agg is not None and hyb_agg is not None and rerank_agg is not None:
-        lines.append("| Metric | Vector-only | Hybrid (BM25+RRF) | Hybrid + Reranker | Delta (Rerank vs Hybrid) |")
-        lines.append("|---|---:|---:|---:|---:|")
-        lines.append(
-            f"| Recall@1 | {_pct(vec_agg['recall1'])} | "
-            f"{_pct(hyb_agg['recall1'])} | {_pct(rerank_agg['recall1'])} | "
-            f"{rerank_agg['recall1'] - hyb_agg['recall1']:+.1%} |"
-        )
-        lines.append(
-            f"| Recall@3 | {_pct(vec_agg['recall3'])} | "
-            f"{_pct(hyb_agg['recall3'])} | {_pct(rerank_agg['recall3'])} | "
-            f"{rerank_agg['recall3'] - hyb_agg['recall3']:+.1%} |"
-        )
-        lines.append(
-            f"| Recall@5 | {_pct(vec_agg['recall5'])} | "
-            f"{_pct(hyb_agg['recall5'])} | {_pct(rerank_agg['recall5'])} | "
-            f"{rerank_agg['recall5'] - hyb_agg['recall5']:+.1%} |"
-        )
-        lines.append(
-            f"| Precision@5 | {_pct(vec_agg['precision5'])} | {_pct(hyb_agg['precision5'])} | "
-            f"{_pct(rerank_agg['precision5'])} | {rerank_agg['precision5'] - hyb_agg['precision5']:+.1%} |"
-        )
-        lines.append(
-            f"| MRR@5 | {vec_agg['mrr']:.3f} | {hyb_agg['mrr']:.3f} | {rerank_agg['mrr']:.3f} | "
-            f"{rerank_agg['mrr'] - hyb_agg['mrr']:+.3f} |"
-        )
-        lines.append(
-            f"| Latency mean (ms) | {vec_agg['latency_mean']:.0f} | "
-            f"{hyb_agg['latency_mean']:.0f} | {rerank_agg['latency_mean']:.0f} | "
-            f"{rerank_agg['latency_mean'] - hyb_agg['latency_mean']:+.0f} |"
-        )
-        lines.append(
-            f"| Latency p50 (ms) | {vec_agg['latency_p50']:.0f} | "
-            f"{hyb_agg['latency_p50']:.0f} | {rerank_agg['latency_p50']:.0f} | "
-            f"{rerank_agg['latency_p50'] - hyb_agg['latency_p50']:+.0f} |"
-        )
-        lines.append(
-            f"| Latency p95 (ms) | {vec_agg['latency_p95']:.0f} | "
-            f"{hyb_agg['latency_p95']:.0f} | {rerank_agg['latency_p95']:.0f} | "
-            f"{rerank_agg['latency_p95'] - hyb_agg['latency_p95']:+.0f} |"
-        )
-    elif vec_agg is not None and hyb_agg is not None:
+    if vec_agg is not None and hyb_agg is not None:
         lines.append("| Metric | Vector-only | Hybrid (BM25+RRF) | Delta |")
         lines.append("|---|---:|---:|---:|")
         lines.append(
@@ -474,7 +430,7 @@ def _write_markdown_report(
             f"{hyb_agg['latency_p95'] - vec_agg['latency_p95']:+.0f} |"
         )
     else:
-        agg = vec_agg or hyb_agg or rerank_agg
+        agg = vec_agg or hyb_agg
         if agg is not None:
             lines.append("| Metric | Result |")
             lines.append("|---|---:|")
@@ -571,7 +527,7 @@ def main() -> None:
     )
 
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--mode", choices=["vector", "hybrid", "hybrid_rerank"])
+    group.add_argument("--mode", choices=["vector", "hybrid"])
     group.add_argument("--compare", action="store_true")
     args = parser.parse_args()
     if args.top_k < 5:
@@ -583,7 +539,7 @@ def main() -> None:
         parser.error(str(exc))
 
     top_k = args.top_k
-    vec_agg = hyb_agg = rerank_agg = None
+    vec_agg = hyb_agg = None
 
     if args.compare:
         print(f"\nRunning {len(questions)} question(s) in VECTOR mode...")
@@ -594,21 +550,8 @@ def main() -> None:
         hyb_results = [_run_one(q, "hybrid", top_k) for q in questions]
         hyb_agg = _aggregate(hyb_results)
 
-        print(f"Running {len(questions)} question(s) in HYBRID_RERANK mode...")
-        rerank_results = [_run_one(q, "hybrid_rerank", top_k) for q in questions]
-        rerank_agg = _aggregate(rerank_results)
-
         _print_summary("Vector-only", vec_agg)
         _print_summary("Hybrid (BM25+RRF)", hyb_agg)
-        _print_summary("Hybrid + Reranker", rerank_agg)
-
-        print(
-            f"\nDelta (Hybrid+Rerank − Hybrid): "
-            f"Recall@3 {rerank_agg['recall3'] - hyb_agg['recall3']:+.1%}, "
-            f"MRR@5 {rerank_agg['mrr'] - hyb_agg['mrr']:+.3f}, "
-            f"p95 latency "
-            f"{rerank_agg['latency_p95'] - hyb_agg['latency_p95']:+.0f}ms"
-        )
     else:
         mode = args.mode
         print(
@@ -620,10 +563,8 @@ def main() -> None:
 
         if mode == "vector":
             vec_agg = agg
-        elif mode == "hybrid":
-            hyb_agg = agg
         else:
-            rerank_agg = agg
+            hyb_agg = agg
 
     if args.report:
         report_path = Path(args.report)
@@ -633,7 +574,6 @@ def main() -> None:
             top_k,
             vec_agg,
             hyb_agg,
-            rerank_agg,
             len(questions),
         )
         print(f"\nMarkdown report written to {report_path}")

@@ -1,7 +1,6 @@
-"""Collection-scoped vector, hybrid, and reranked retrieval with SQL eligibility."""
+"""Collection-scoped vector and hybrid retrieval with SQL eligibility."""
 
 from contextlib import suppress
-from functools import lru_cache
 import sqlite3
 import re
 import time
@@ -27,18 +26,6 @@ class RetrievalUnavailable(Exception):
 
 _CHROMA_FAILURES = (ChromaError, OSError, RuntimeError, sqlite3.Error)
 
-
-@lru_cache(maxsize=1)
-def _get_reranker(model_name: str):
-    """
-    Lazy singleton for sentence_transformers.CrossEncoder.
-    Loaded once on first call, reused for subsequent reranking requests.
-    """
-    from sentence_transformers import CrossEncoder
-    return CrossEncoder(model_name)
-
-
-# ── Vector retrieval ──────────────────────────────────────────────────────────
 
 def _document_uuid(value: object) -> uuid.UUID | None:
     if not isinstance(value, str):
@@ -251,8 +238,7 @@ def retrieve(
     """Return ranked chunks of ready documents in an authorized collection.
 
     Request callers must verify collection ownership before retrieval.
-    Scores retain their mode-specific meaning: vector distance, RRF score,
-    or reranker output.
+    Scores retain their mode-specific meaning: vector distance or RRF score.
     """
     k = top_k or settings.TOP_K
     mode = settings.RETRIEVAL_MODE.lower()
@@ -288,7 +274,7 @@ def retrieve(
     timings.update(vector_ms=elapsed_ms(started), vector_candidates=len(vector_results))
 
     bm25_results: list[tuple[str, float]] = []
-    if mode in ("hybrid", "hybrid_rerank"):
+    if mode == "hybrid":
         started = time.perf_counter()
         try:
             bm25_results = _bm25_retrieve(collection_id, query_text, candidate_k, None)
@@ -322,7 +308,6 @@ def retrieve(
         return finish([(doc, score) for doc, score in vector_results if _use_ready_document(doc, ready_names)][:k])
 
     t_rrf = time.perf_counter()
-    rrf_top_k = settings.RERANK_POOL_K if mode == "hybrid_rerank" else k
     # Keep the original rank contributions and filter before applying the cutoff.
     fused = _rrf_fuse(vector_lookup, bm25_results, settings.BM25_RRF_K, len(candidate_chunk_ids))
     fused = [hit for hit in fused if _document_uuid(hit[0].partition("_p")[0]) in ready_names]
@@ -366,211 +351,26 @@ def retrieve(
 
         candidates.append({
             "doc": doc,
-            "chroma_id": chroma_id,
             "rrf_score": rrf_score,
             "v_rank": v_rank,
             "b_rank": b_rank,
         })
-    candidates = candidates[:rrf_top_k]
+    candidates = candidates[:k]
     timings["fusion_candidates"] = len(candidates)
     if not candidates and fallback_reason == "chroma_hydration_unavailable":
         finish([], failure="chroma")
         raise RetrievalUnavailable("chroma")
 
-    if mode == "hybrid":
-        final: list[tuple[RetrievedChunk, float]] = []
-        for c in candidates[:k]:
-            doc = c["doc"]
-            doc.metadata["_vector_rank"] = c["v_rank"]
-            doc.metadata["_bm25_rank"] = c["b_rank"]
-            doc.metadata["_rrf_score"] = round(c["rrf_score"], 6)
-            doc.metadata["_retrieval_mode"] = "hybrid"
-            final.append((doc, c["rrf_score"]))
+    final: list[tuple[RetrievedChunk, float]] = []
+    for c in candidates:
+        doc = c["doc"]
+        doc.metadata["_vector_rank"] = c["v_rank"]
+        doc.metadata["_bm25_rank"] = c["b_rank"]
+        doc.metadata["_rrf_score"] = round(c["rrf_score"], 6)
+        doc.metadata["_retrieval_mode"] = "hybrid"
+        final.append((doc, c["rrf_score"]))
 
-        return finish(final)
-
-    else:
-        # ── Mode: hybrid_rerank ───────────────────────────────────────
-        t_rerank = time.perf_counter()
-        rerank_failed = False
-        try:
-            pairs = [(query_text, c["doc"].page_content) for c in candidates]
-            if pairs:
-                reranker = _get_reranker(settings.RERANKER_MODEL)
-                raw_scores = reranker.predict(pairs)
-                for c, s in zip(candidates, raw_scores):
-                    c["rerank_score"] = float(s)
-                candidates.sort(key=lambda x: x["rerank_score"], reverse=True)
-            else:
-                rerank_failed = True
-        except Exception:
-            rerank_failed = True
-        timings["rerank_ms"] = elapsed_ms(t_rerank)
-        if rerank_failed:
-            actual_mode = "hybrid"
-            fallback_reason = "reranker_unavailable"
-
-        final: list[tuple[RetrievedChunk, float]] = []
-        for c in candidates[:k]:
-            doc = c["doc"]
-            doc.metadata["_vector_rank"] = c["v_rank"]
-            doc.metadata["_bm25_rank"] = c["b_rank"]
-            doc.metadata["_rrf_score"] = round(c["rrf_score"], 6)
-            doc.metadata["_retrieval_mode"] = "hybrid_rerank"
-            if not rerank_failed and "rerank_score" in c:
-                doc.metadata["_rerank_score"] = round(c["rerank_score"], 6)
-                score_val = c["rerank_score"]
-            else:
-                doc.metadata["_rerank_score"] = None
-                score_val = c["rrf_score"]
-            final.append((doc, score_val))
-
-        return finish(final)
-
-
-
-def _fuse_queries(primary, expanded, top_k):
-    """Rank eligible chunks by weighted reciprocal rank, retaining native scores."""
-    scores = {}
-    passages = {}
-    primary_ids = set()
-    for results, weight, is_primary in ((primary, 1.0, True), (expanded, 0.75, False)):
-        seen = set()
-        for rank, (chunk, score) in enumerate(results, 1):
-            chunk_id = _chunk_id(chunk)
-            if chunk_id is None:
-                continue
-            document_id, separator, position = chunk_id.partition("_p")
-            chunk_id = f"{uuid.UUID(document_id)}{separator}{position}"
-            if chunk_id in seen:
-                continue
-            seen.add(chunk_id)
-            if is_primary:
-                primary_ids.add(chunk_id)
-            scores[chunk_id] = scores.get(chunk_id, 0.0) + weight / (1 + rank)
-            passages.setdefault(chunk_id, (chunk, score))
-
-    ranked = sorted(scores, key=lambda cid: (-scores[cid], cid not in primary_ids, cid))
-    final = []
-    novel = False
-    for cid in ranked:
-        if cid not in primary_ids:
-            if novel:
-                continue
-            novel = True
-        final.append(passages[cid])
-        if len(final) == top_k:
-            break
-    return final, len(passages)
-
-
-def _ready_names(db, collection_id, document_ids):
-    try:
-        return document_repository.get_ready_document_names(db, collection_id, document_ids)
-    except SQLAlchemyError:
-        with suppress(SQLAlchemyError):
-            db.rollback()
-        raise RetrievalUnavailable("postgres_eligibility") from None
-
-
-def _resolve_expansion(query, matches, ready):
-    resolved = []
-    for match in matches:
-        expanded, reason = match.resolve(query, ready)
-        if reason == "ambiguous_definition":
-            return None, reason
-        if expanded is not None:
-            resolved.append(expanded)
-    if len(resolved) == 1:
-        return resolved[0], None
-    if len(resolved) > 1:
-        return None, "multiple_terms"
-    return None, reason
-
-
-def retrieve_with_expansion(collection_id, query, db, top_k, *, report=None):
-    """Run the unchanged primary search, with one optional hybrid variant."""
-    from app.core.bm25_store import get_cached_index
-
-    started = time.perf_counter()
-    primary_reports = []
-    primary = retrieve(collection_id, query, db, top_k=top_k, report=primary_reports.append)
-    retrieval_ms = elapsed_ms(started)
-    expansion_ms = 0.0
-    queries = 1
-    before = after = len(primary)
-
-    def finish(results, reason=None, applied=False):
-        diagnostics = dict(
-            applied=applied, strategy="explicit_acronym", fallback=reason, queries=queries,
-            candidates_before=before, candidates_after=after,
-            expansion_ms=expansion_ms, retrieval_ms=retrieval_ms,
-        )
-        event("query_expansion", **diagnostics)
-        if report is not None:
-            report(diagnostics)
-        return results
-
-    if settings.RETRIEVAL_MODE != "hybrid":
-        return finish(primary, "unsupported_mode")
-    if primary_reports[0]["outcome"] not in ("ok", "empty"):
-        return finish(primary, "primary_degraded")
-
-    expansion_started = time.perf_counter()
-    index = get_cached_index(collection_id)
-    if index is None or index.terminology is None:
-        expansion_ms = elapsed_ms(expansion_started)
-        return finish(primary, "snapshot_unavailable")
-    matches, reason = index.terminology.match(query)
-    if not matches:
-        expansion_ms = elapsed_ms(expansion_started)
-        return finish(primary, reason)
-    source_ids = set().union(*(match.source_ids for match in matches))
-    try:
-        ready = _ready_names(db, collection_id, source_ids)
-    except RetrievalUnavailable:
-        expansion_ms = elapsed_ms(expansion_started)
-        return finish(primary, "terminology_eligibility_unavailable")
-    expanded, reason = _resolve_expansion(query, matches, ready)
-    expansion_ms = elapsed_ms(expansion_started)
-    if expanded is None:
-        return finish(primary, reason)
-    if get_cached_index(collection_id) is not index:
-        return finish(primary, "snapshot_invalidated")
-
-    optional_started = time.perf_counter()
-    optional_reports = []
-    queries += 1
-    try:
-        additional = retrieve(collection_id, expanded, db, top_k=top_k, report=optional_reports.append)
-        if optional_reports[0]["outcome"] not in ("ok", "empty"):
-            additional = None
-    except (RetrievalUnavailable, *_CHROMA_FAILURES):
-        additional = None
-    retrieval_ms += elapsed_ms(optional_started)
-
-    expansion_started = time.perf_counter()
-    candidates = primary + (additional or [])
-    before = len(candidates)
-    ready = _ready_names(db, collection_id, source_ids | {
-        _document_uuid(chunk.metadata["document_id"]) for chunk, _ in candidates
-    })
-    primary = [(chunk, score) for chunk, score in primary if _use_ready_document(chunk, ready)]
-    after = len(primary)
-    if additional is None:
-        expansion_ms += elapsed_ms(expansion_started)
-        return finish(primary, "expanded_search_unavailable", applied=True)
-    if get_cached_index(collection_id) is not index or _resolve_expansion(query, matches, ready)[0] != expanded:
-        expansion_ms += elapsed_ms(expansion_started)
-        return finish(primary, "definition_changed", applied=True)
-
-    additional = [(chunk, score) for chunk, score in additional if _use_ready_document(chunk, ready)]
-    if not additional:
-        expansion_ms += elapsed_ms(expansion_started)
-        return finish(primary, "no_expanded_candidates", applied=True)
-    fused, after = _fuse_queries(primary, additional, top_k)
-    expansion_ms += elapsed_ms(expansion_started)
-    return finish(fused, applied=True)
+    return finish(final)
 
 
 def build_citations(retrieved: list[tuple[RetrievedChunk, float]]) -> list[dict]:
@@ -587,11 +387,7 @@ def build_citations(retrieved: list[tuple[RetrievedChunk, float]]) -> list[dict]
     citations = []
     for doc, score_or_dist in retrieved:
         m = doc.metadata
-        if m.get("_retrieval_mode") == "hybrid_rerank" and m.get("_rerank_score") is not None:
-            import math
-            logit = float(score_or_dist)
-            score = round(1.0 / (1.0 + math.exp(-logit)), 4)
-        elif m.get("_retrieval_mode") in ("hybrid", "hybrid_rerank"):
+        if m.get("_retrieval_mode") == "hybrid":
             max_rrf = 2.0 / (settings.BM25_RRF_K + 1)
             score = round(min(float(score_or_dist) / max_rrf, 1.0), 4)
         else:

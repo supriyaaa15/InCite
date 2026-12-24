@@ -430,8 +430,10 @@ def test_collection_rename_changes_only_display_name(corpus):
         file_paths = {doc["id"]: corpus.db.get(Document, UUID(doc["id"])).file_path for doc in documents}
         renamed = client.patch(path, headers=owner, json={"name": "  Other owned collection  "})
         assert renamed.status_code == 200
-        assert renamed.json() == {**before, "name": "Other owned collection"}
-        assert client.get(path, headers=owner).json() == renamed.json()
+        assert renamed.json() == {
+            "id": before["id"], "created_at": before["created_at"], "name": "Other owned collection",
+        }
+        assert client.get(path, headers=owner).json() == {**before, "name": "Other owned collection"}
         assert client.get(f"{path}/documents", headers=owner).json() == documents
         assert client.get("/sessions", headers=owner).json() == sessions
         collections = client.get("/collections", headers=owner).json()
@@ -894,28 +896,18 @@ def test_document_deletion_is_owned_durable_and_repeatable(corpus):
     assert corpus.db.get(Chunk, chunk_row_id) is not None
 
 
-@pytest.mark.parametrize("mode", ["vector", "hybrid", "hybrid_rerank"])
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
 def test_pending_document_never_supplies_evidence(corpus, monkeypatch, mode):
     document_id, chunk_id = corpus.chunks["alpha"]
     deletion_service.request_deletion(corpus.db, corpus.owner_id, document_id=document_id)
     monkeypatch.setattr(settings, "RETRIEVAL_MODE", mode)
-    ranked = []
-
-    def predict(pairs):
-        ranked.extend(pairs)
-        return [1.0] * len(pairs)
-
-    monkeypatch.setattr(retrieval_service, "_get_reranker", lambda model: SimpleNamespace(predict=predict))
     result = retrieval_service.retrieve(corpus.collection_id, "glacier", corpus.db, top_k=5)
     assert names(result) == {"beta.pdf"}
     assert corpus.store.get(ids=[chunk_id])["ids"] == [chunk_id]
-    if mode == "hybrid_rerank":
-        assert ranked == [("glacier", "Synthetic beta evidence. glacier")]
 
 
 def test_deleted_evidence_stays_out_of_followup_until_reuploaded(corpus, monkeypatch, provider):
     monkeypatch.setattr(settings, "RETRIEVAL_MODE", "hybrid")
-    monkeypatch.setattr(settings, "QUERY_EXPANSION_ENABLED", False)
     monkeypatch.setattr(ingestion_service, "get_embedder", lambda: SimpleNamespace(
         encode=lambda texts: SimpleNamespace(tolist=lambda: [[1.0, 0.0] for _ in texts]),
     ))
@@ -1116,9 +1108,8 @@ def test_vector_filters_stale_and_cross_collection_chunks(corpus, monkeypatch):
     assert (scratch / "chroma" / "chroma.sqlite3").is_file()
 
 
-@pytest.mark.parametrize("mode", ["hybrid", "hybrid_rerank"])
-def test_hybrid_checks_bm25_only_ids_and_hydrated_metadata(corpus, monkeypatch, mode):
-    monkeypatch.setattr(settings, "RETRIEVAL_MODE", mode)
+def test_hybrid_checks_bm25_only_ids_and_hydrated_metadata(corpus, monkeypatch):
+    monkeypatch.setattr(settings, "RETRIEVAL_MODE", "hybrid")
     _, beta = corpus.chunks["beta"]
     _, failed = corpus.chunks["failed"]
     corpus.store.update(ids=[beta, failed], embeddings=[[-1.0, 0.0], [-1.0, 0.1]])
@@ -1138,22 +1129,13 @@ def test_hybrid_checks_bm25_only_ids_and_hydrated_metadata(corpus, monkeypatch, 
         hydrated.extend(kwargs.get("ids") or [])
         return original_get(store, *args, **kwargs)
 
-    pairs = []
-
-    def predict(candidates):
-        pairs.extend(candidates)
-        return [1.0] * len(candidates)
-
     monkeypatch.setattr(ChromaCollection, "get", track_get)
-    monkeypatch.setattr(retrieval_service, "_get_reranker", lambda model: SimpleNamespace(predict=predict))
     results = retrieval_service.retrieve(corpus.collection_id, "glacier", corpus.db, top_k=2)
     assert names(results) == {"alpha.pdf", "beta.pdf"}
     assert set(hydrated) == {beta, mismatch}
     hydrated_beta = next(doc for doc, _ in results if doc.metadata["document_name"] == "beta.pdf")
     assert hydrated_beta.metadata["_vector_rank"] is None
     assert hydrated_beta.metadata["_bm25_rank"] is not None
-    if mode == "hybrid_rerank":
-        assert set(pairs) == {("glacier", "Synthetic alpha evidence."), ("glacier", "Synthetic beta evidence. glacier")}
 
 
 @pytest.mark.parametrize("message", [QUESTIONS[0], "Hello again!"])
@@ -1186,7 +1168,7 @@ def test_http_conversational_replies_are_persisted_without_rag(corpus, monkeypat
     def unexpected_work(*args, **kwargs):
         pytest.fail("A conversational message entered the RAG pipeline.")
 
-    for function in ("retrieve", "embed_query", "_bm25_retrieve", "_get_reranker", "build_citations"):
+    for function in ("retrieve", "embed_query", "_bm25_retrieve", "build_citations"):
         monkeypatch.setattr(retrieval_service, function, unexpected_work)
     monkeypatch.setattr(chat_service, "get_llm", unexpected_work)
     monkeypatch.setattr(comparison_service, "get_llm", unexpected_work)

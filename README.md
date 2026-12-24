@@ -71,6 +71,6 @@ Existing collections can be indexed during a [figure catalog backfill](docs/figu
 - **PDF extraction** can fall back to ordinary text extraction for complex layouts and tables. OCR targets printed English.
 - **LLM answers** vary in accuracy and completeness. A comparison can assign correct values to the wrong figures. Use citations to inspect the source evidence.
 
-Experimental [query expansion](docs/architecture.md#experimental-corpus-aware-query-expansion), [reranking](docs/architecture.md#ingestion-and-retrieval), and [answer verification](docs/architecture.md#generation-and-history) are off by default.
+Query expansion, CrossEncoder reranking, and answer verification were retired after evaluation. See the [experiment archive](docs/codebase-guide.md#retired-experiments).
 
-[Full architecture](docs/architecture.md) · [Retrieval evaluation](docs/retrieval-evaluation.md) · [Answer evaluation](docs/answer-evaluation.md) · [Engineering log](docs/engineering-log.md) · [Changelog](CHANGELOG.md)
+[Codebase guide](docs/codebase-guide.md) · [Full architecture](docs/architecture.md) · [Retrieval evaluation](docs/retrieval-evaluation.md) · [Answer evaluation](docs/answer-evaluation.md) · [Engineering log](docs/engineering-log.md) · [Changelog](CHANGELOG.md)

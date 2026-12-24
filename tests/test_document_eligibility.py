@@ -148,17 +148,6 @@ class TestDocumentEligibility(unittest.TestCase):
         self.bm25_candidates(self.second, hydrated={self.chunk_id(self.second): mismatched})
         self.assertEqual([d.page_content for d, _ in self.retrieve("hybrid")], ["ready"])
 
-    def test_reranker_only_receives_eligible_text(self):
-        self.vector_candidates(self.processing, self.ready, self.failed, self.second)
-        self.bm25_candidates(self.processing, self.ready, self.second)
-        reranker = Mock()
-        reranker.predict.return_value = [1.0, 3.0]
-        with patch.object(retrieval_service, "_get_reranker", return_value=reranker):
-            results = self.retrieve("hybrid_rerank", top_k=2)
-        reranker.predict.assert_called_once_with([("query", "ready"), ("query", "another")])
-        self.assertEqual([(d.page_content, score) for d, score in results], [("another", 3.0), ("ready", 1.0)])
-        self.assertEqual([c["score"] for c in retrieval_service.build_citations(results)], [.9526, .7311])
-
     def test_vector_fallback_still_checks_eligibility(self):
         self.vector_candidates(self.failed, self.ready)
         with patch.object(retrieval_service, "_bm25_retrieve", side_effect=RuntimeError):
@@ -223,9 +212,8 @@ class TestDocumentEligibility(unittest.TestCase):
         session_id = self.save_history((MessageRole.assistant, "Historical excerpt: deleted"))
         questions = ("What is covered?", "Compare ready.pdf and another.pdf", "Which PDF should I read?")
         with patch.object(chat_service, "_invoke_with_fallback") as answer_provider, \
-             patch.object(chat_service.comparison_service, "_llm_structured_call") as comparison_provider, \
-             patch.object(retrieval_service, "_get_reranker") as reranker:
-            for mode in ("vector", "hybrid", "hybrid_rerank"):
+             patch.object(chat_service.comparison_service, "_llm_structured_call") as comparison_provider:
+            for mode in ("vector", "hybrid"):
                 for question in questions:
                     with self.subTest(mode=mode, question=question):
                         result = self.chat(question, mode=mode, session_id=session_id)
@@ -233,7 +221,6 @@ class TestDocumentEligibility(unittest.TestCase):
                         self.assertEqual(result[3], [])
             answer_provider.assert_not_called()
             comparison_provider.assert_not_called()
-            reranker.assert_not_called()
 
     def test_failed_sql_check_refuses_and_rolls_back(self):
         self.vector_candidates(self.ready)
@@ -461,46 +448,6 @@ class TestDocumentEligibility(unittest.TestCase):
         user_messages = [message.content for message in saved if message.role == MessageRole.user]
         self.assertEqual(user_messages.count(original), 1)
         self.assertNotIn(rewritten, user_messages)
-
-    def test_expansion_checks_real_eligibility_and_keeps_generation_on_original(self):
-        from app.core import bm25_store
-        from app.core.terminology import build_terminology
-
-        eligible = self.ready
-        ineligible = (self.foreign, self.deleted, self.processing, self.failed)
-        terms = build_terminology(
-            ["Variable Control Assembly (VCA)."] + ["Voltage Check Array (VCA)."] * len(ineligible),
-            [self.chunk_id(chunk) for chunk in (eligible, *ineligible)],
-            [chunk.metadata for chunk in (eligible, *ineligible)],
-        )
-        self.vector_candidates(*ineligible, eligible)
-        self.bm25_candidates(eligible)
-        provider = Mock()
-        provider.generate_structured.return_value = chat_service.AnswerWithReasoning(
-            answer="Synthetic answer", reasoning="", has_supported_answer=True, used_source_ids=["S1"],
-        )
-        original = "How does it work without a timer?"
-        session_id = self.save_history((MessageRole.user, "What is VCA?"))
-        snapshot = SimpleNamespace(terminology=terms)
-        with (
-            patch.object(settings, "RETRIEVAL_MODE", "hybrid"),
-            patch.object(settings, "QUERY_EXPANSION_ENABLED", True),
-            patch.object(bm25_store, "get_cached_index", return_value=snapshot),
-            patch.object(retrieval_service, "retrieve", wraps=retrieval_service.retrieve) as retrieve,
-            patch.object(chat_service, "get_llm", return_value=provider),
-        ):
-            result = chat_service.send_message(self.db, self.user_id, self.collection, original, session_id)
-
-        self.assertEqual([call.args[1] for call in retrieve.call_args_list], [
-            "How does VCA work without a timer?",
-            "How does variable control assembly work without a timer?",
-        ])
-        provider.generate_structured.assert_called_once()
-        provider.generate_text.assert_not_called()
-        self.assertIn(f"Question: {original}", provider.generate_structured.call_args.args[0])
-        self.assertEqual([item["document_id"] for item in result[3]], [eligible.metadata["document_id"]])
-        messages = chat_service.list_messages(self.db, self.user_id, session_id)
-        self.assertCountEqual([m.content for m in messages if m.role == MessageRole.user], ["What is VCA?", original])
 
     def test_rewriter_is_bypassed_for_foreign_sessions_and_other_intents(self):
         session = ChatSession(user_id=self.other_user_id, collection_id=self.collection, title="Other")

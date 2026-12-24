@@ -13,8 +13,8 @@ python-multipart==0.0.12
 python-dotenv==1.0.1
 chromadb==0.5.15
 PyMuPDF==1.24.10
-# pdfplumber==0.11.4
 groq==0.37.1
+httpx==0.28.1
 # Keep the NumPy compatibility bound previously supplied by the Chroma adapter.
 numpy>=1.22.5,<2
 

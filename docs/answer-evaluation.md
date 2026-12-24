@@ -288,6 +288,10 @@ retrieval.
 
 ## Internal answer assessment
 
+This section records a retired experiment. The engine and payload capture CLI
+are available at the [historical revisions](codebase-guide.md#retired-experiments).
+The fixture and offline scorer remain in the current tree.
+
 An LLM-as-a-Judge reads a saved answer and its complete original prompt evidence.
 The engine accounts for each nonblank line, then asks the model to identify
 atomic factual claims using exact answer spans. The spans preserve numbers,
@@ -560,8 +564,8 @@ SEM18 (mandatory joint support), SEM19 (alternative evidence), SEM20
 (conflict), SEM21 and SEM22 (injection), SEM24 (multiple claims), and SEM27
 (partial support across conditions). It was selected before candidate
 predictions. The [candidate manifest](answer-verification-candidate-payloads.json)
-records the exact hashes and local input estimates. Reproduce using
-`python scripts/capture_verification_payloads.py <fresh-directory-outside-repository>`.
+records the exact hashes and local input estimates. Use the candidate revision
+and offline command in the [experiment archive](codebase-guide.md#retired-experiments).
 Bodies stay outside Git. The capture uses disposable SQLite and a mock-only
 HTTP transport. Sending any payload needs separate approval. This bounded
 check cannot establish independent accuracy or separate the effects of the

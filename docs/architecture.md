@@ -4,6 +4,8 @@
 
 ![InCite system overview from browser and API through PDF indexing, hybrid retrieval, and cited text and visual answers](architecture-overview.svg)
 
+For a guided tour and historical experiment revisions, see the [codebase guide](codebase-guide.md).
+
 ## Application and storage
 
 The React/Vite frontend calls the FastAPI API with a Bearer token. API routes validate requests and enforce resource ownership with the service layer. Services orchestrate ingestion, retrieval, and generation. SQLAlchemy models and repositories represent and query PostgreSQL records. Alembic manages schema migrations.
@@ -75,26 +77,24 @@ flowchart TD
     Ingest --> Chroma[("Embedded Chroma")]
     API --> Chat["Authorize collection and session"]
     Chat --> Vector["Cached MiniLM query embedding and vector search"]
-    Chat -->|"Hybrid modes"| BM25["BM25 keyword search"]
+    Chat -->|"Hybrid mode"| BM25["BM25 keyword search"]
     Chroma --> Vector
     Chroma --> BM25
     Vector --> Eligible["Filter candidates by SQL readiness and deletion state"]
     BM25 --> Eligible
     SQL --> Eligible
     Eligible -->|"Vector mode"| Evidence["Eligible evidence"]
-    Eligible -->|"Hybrid modes"| Hybrid["Fuse ranks and hydrate eligible BM25-only hits"]
-    Hybrid -->|"Hybrid mode"| Evidence
-    Hybrid -->|"Hybrid rerank mode"| Rerank["CrossEncoder with RRF fallback"]
-    Rerank --> Evidence
+    Eligible -->|"Hybrid mode"| Hybrid["Fuse ranks and hydrate eligible BM25-only hits"]
+    Hybrid --> Evidence
     Evidence -->|"Usable evidence"| Provider["Native Groq SDK"]
     Evidence -->|"Empty evidence"| Refusal["Insufficient-context response"]
     Provider --> Response["Chat response and stored transcript"]
     Refusal --> Response
 ```
 
-Hybrid is the default. See [ADR 007](decisions/007-hybrid-retrieval-default.md) for the evidence behind this choice. Set `RETRIEVAL_MODE=vector` for vector-only search or `RETRIEVAL_MODE=hybrid_rerank` to opt into CrossEncoder reranking. The service embeds each query as a one-element batch using the same cached MiniLM model as ingestion. Native Chroma returns ordered results with raw cosine distances. Retrieval uses the local, Pydantic-backed `RetrievedChunk` type for both vector hits and BM25-only hydration.
+Hybrid is the default. See [ADR 007](decisions/007-hybrid-retrieval-default.md) for the evidence behind this choice. Set `RETRIEVAL_MODE=vector` for the vector-only baseline. The service embeds each query as a one-element batch using the same cached MiniLM model as ingestion. Native Chroma returns ordered results with raw cosine distances. Retrieval uses the local, Pydantic-backed `RetrievedChunk` type for both vector hits and BM25-only hydration.
 
-Hybrid modes search independent vector and BM25 pools. PostgreSQL checks candidate document IDs in a batch, excludes pending or unavailable documents, and supplies the filenames used in responses and prompts. Hybrid retrieval verifies hydrated chunk IDs and fuses candidates using their original ranks. Optional `hybrid_rerank` applies a CrossEncoder to eligible candidates and falls back to RRF order on reranker failure. A failed SQL eligibility check yields no evidence. See [ADR 001](decisions/001-postgresql-document-eligibility.md), [ADR 004](decisions/004-native-chroma-vector-retrieval.md), and [ADR 006](decisions/006-remove-langchain-core.md).
+Hybrid mode search independent vector and BM25 pools. PostgreSQL checks candidate document IDs in a batch, excludes pending or unavailable documents, and supplies the filenames used in responses and prompts. Hybrid retrieval verifies hydrated chunk IDs and fuses candidates using their original ranks. A failed SQL eligibility check stops retrieval. See [ADR 001](decisions/001-postgresql-document-eligibility.md), [ADR 004](decisions/004-native-chroma-vector-retrieval.md), and [ADR 006](decisions/006-remove-langchain-core.md).
 
 ### Conservative digital-page reading order
 
@@ -195,57 +195,31 @@ answer's factual correctness.
 
 ### Text-guided visual Q&A
 
-The chat composer exposes Ask about figures only when the deployment
-enables it. The chat request carries a per-turn consent flag and an optional
-document UUID and one-based physical page. Normal text chat uses its
-existing route through GPT-OSS. In visual mode, hybrid text results are
-deduplicated by document and physical page. At most three candidate pages
-are inspected. A user-selected page bypasses automatic retrieval.
+When visual Q&A is enabled, ingestion catalogs figure regions in a
+separate Chroma namespace. Each record combines captions, nearby headings,
+and available labels with the document UUID, physical page, region and
+PDF digest. MiniLM and BM25 search these descriptors independently of the
+passage index and RRF combines their ranks.
 
-PyMuPDF uses image placements and clustered drawing paths as candidate
-regions. Automatic selection needs an unambiguous numbered-caption match. Small
-and marginal elements, scan backgrounds and detected bordered tables
-are excluded. Explicit page selection can resolve a missing caption when
-only one readable figure region can be isolated. Ambiguous pages prompt
-the user to narrow the selection. For pages with dense labels, competing
-captions or inaccessible geometry the feature can decline. A figure crop
-preserves nearby material where possible. There is no page-wide fallback.
+The visual request requires per-message consent. Automatic mode can
+combine up to two figure crops with up to three sampled text passages.
+If the catalog yields no usable match, the caption-guided path can
+inspect pages found by passage retrieval. Explicit PDF and page selection
+uses a single crop. Ambiguous regions can result in abstention.
 
-The dedicated Groq request carries the original question, an optional
-verbatim caption line and one inline PNG. The default candidate is
-`qwen/qwen3.8-27b`. There is no automatic retry or model fallback.
-Two turns per process can render or wait on the vision provider at once. A crop is capped at 1,600 pixels per
-edge, 1.2 million total pixels and 1 MB before base64 encoding. The request
-caps the question at 1,000 UTF-8 bytes, the serialized caption at 600
-bytes and requested completion at 768 tokens. The default local wait
-deadline is 25 seconds. These are client limits. They do not bound PDF
-decoding time or guarantee that remote processing stops at timeout.
+Crops are rendered on demand from the authenticated original PDF.
+Rendering and the bounded Groq request hold no database transaction
+open. The save path rechecks evidence eligibility under deletion locks
+and suppresses an answer whose evidence changed. Deletion cannot recall
+bytes already sent to the provider.
 
-The original is opened using the same ownership, readiness and safe-file
-checks as authenticated PDF delivery. Eligibility is rechecked before
-provider handoff and under deletion locks before committing citations.
-Rendering and inference hold no database transaction open. Deletion
-suppresses an in-flight finding when the source is ineligible at commit.
-Bytes already transmitted to Groq cannot be recalled. Rendered image
-bytes remain in memory for the turn and are excluded from logs and storage.
-
-The existing JSON column accepts a version-2 visual evidence manifest.
-Each record contains an ID derived from document UUID, original PDF
-SHA-256, physical page and region, with a separate SHA-256 for the exact
-encoded crop bytes sent. The region uses top-left, unrotated PyMuPDF
-CropBox-local coordinates in integer thousandths of a point. Rendering
-applies the page rotation to that rectangle. The figure citation projects
-the region as described under [Region-level visual citations](#region-level-visual-citations).
-The provider may select only the request label V1. Historical version-1
-text records remain valid and the text-only verifier rejects visual
-manifests. No schema migration is needed.
-
-This is text-guided multimodal RAG. Query-time vision uses original pixels
-and avoids generating descriptions for every image at upload. Caption
-generation, CLIP or SigLIP embeddings, and ColPali or ColQwen page retrieval
-would change ingestion or indexing. They could help find uncaptioned
-figures, but are outside this pilot. Model abstention and a valid source
-label cannot guarantee correct visual reasoning.
+The assistant insert persists public citations and private provenance
+together. Version 3 records the PDF and crop fingerprints, figure
+coordinates, and exact sampled passage identity. Historical version 1
+text and version 2 visual manifests remain compatible. Region highlights
+refer to evidence supplied to the model and do not establish factual
+support. See [Collection-wide visual Q&A](figure-catalog.md) for the
+request bounds, backfill procedure, and known limitations.
 
 ### Selective scanned-page OCR
 
@@ -276,45 +250,6 @@ counter across the rewrite and answer. Calling generation independently for
 both could permit eight attempts and two 45-second provider windows at the
 current defaults.
 
-### Experimental corpus-aware query expansion
-
-Vocabulary mismatch can hide relevant evidence when a question uses an acronym
-and a passage uses its full form, or vice versa. Contextual rewriting resolves
-a reference inside the question. Expansion keeps that primary search and can
-add one search with a verified terminology substitution.
-
-With `QUERY_EXPANSION_ENABLED=true`, the hybrid BM25 build extracts explicit
-`Full Form (ABC)` and `ABC (Full Form)` definitions from chunks already loaded
-for indexing. Initials must match exactly. The sidecar shares the collection's
-in-memory BM25 cache and invalidation on ingestion and deletion. It skips the
-whole terminology snapshot above 2,048 chunks or 2 million characters rather
-than omit possible competing definitions. At query time it checks at most 64
-definition-source UUIDs against current SQL readiness and collection ownership
-scope. It checks eligibility again after the second search. Quoted spans,
-unmatched terms, multiple eligible substitutions and ambiguous definitions
-use the primary result.
-
-Vector and BM25 ranks still fuse independently within each search. Cross-query
-fusion uses `weight / (1 + rank)` with weights 1.0 for the primary and 0.75 for
-the expansion, plus at most one expansion-only result. Equal weights would let
-a noisy first expansion hit tie the primary's first hit. The selected weights
-give the primary precedence and allow a strong novel hit to compete lower in
-the ranking. Canonical chunk IDs deduplicate evidence. Fusion changes ordering
-only. The citation score keeps the native per-query RRF meaning and the
-existing score threshold. A duplicate retains its primary score.
-
-The final Q&A budget is still five by default. A degraded or unavailable
-optional search falls back to the primary result after rechecking eligibility.
-Primary infrastructure failures still propagate. Comparisons, recommendations,
-vector-only retrieval and CrossEncoder reranking use their existing paths.
-Events record counts, timing and fixed fallback categories. The flag defaults
-to false based on the synthetic pilot. With expansion disabled, the BM25 build
-checks the setting and stores an empty terminology field on the index. The
-terminology module still loads when BM25 is imported. The disabled build performs
-neither the extra text scan nor the terminology map allocation. These small
-structural costs were reviewed in code and remain unmeasured.
-[Evaluation](retrieval-evaluation.md#corpus-aware-query-expansion-pilot)
-
 ## Generation and history
 
 Supported structured Q&A messages carry a private version 1 evidence manifest.
@@ -329,39 +264,11 @@ provenance while preserving message content. Migration verification used
 disposable PostgreSQL. The local Release 3 rollout applied and verified this
 revision. See the [rollout record](engineering-log.md#release-3-manual-acceptance-and-feature-freeze).
 
-The internal resolver reads PostgreSQL and requires the full original passage
-set, matching fingerprints, and ready documents in an active owned collection.
+The retained text evidence resolver reads PostgreSQL and requires the full
+original passage set, matching fingerprints, and ready documents in an active
+owned collection.
 The immediate chat response includes the saved assistant UUID. Public chat
 schemas omit the manifest, full chunks and fingerprints.
-
-The internal answer assessor is disabled by default and has no route or UI.
-It loads the saved answer and resolves the full original evidence in PostgreSQL,
-closes that session, then asks one configured judge model for a JSON Schema
-assessment. The saved answer and passages are untrusted data. The prompt tells
-the judge to ignore their instructions and provides no executable tools.
-Each nonblank Markdown line has a stable ID. The judge returns verbatim quotes
-with those IDs and identifies wholly non-factual segments. Python resolves
-unique quotes to half-open Unicode offsets, derives claim IDs, segment
-accounting and counts, and rejects conflicting accounting or invalid references.
-The verifier remains disabled by default and uses one configurable GPT-OSS
-model, with GPT-OSS 120B selected for the candidate.
-
-The assessor checks the original evidence and exact saved answer again in a new
-transaction before returning claims. Evidence that changed or became ineligible
-suppresses the assessment. The read and provider handoff are separate operations.
-Deletion can race with transmission after the initial read, and neither
-cancellation nor post-send revalidation can retract bytes already handed off.
-Any future caller needs an authorized evidence-sharing policy for that boundary.
-Assessments are transient. The service never updates the original message or
-citations, queries Chroma, or retrieves replacement passages.
-
-The service uses one request to GPT-OSS 20B with no retry, redirect, fallback,
-or tools. Local waiting is limited to 18 seconds with a connection timeout of
-at most three seconds. Two in-process slots bound overlapping operations. An
-in-progress database read may finish after the caller stops waiting and holds
-its slot until it exits. The provider may still process a request after local
-waiting ends. See [Answer evaluation](answer-evaluation.md#internal-answer-assessment)
-for model limits and the proposed semantic validation.
 
 Q&A labels each score-filtered passage with a request-local ID such as `S1`.
 The same ordered evidence map builds every retry's prompt and resolves the
@@ -529,7 +436,7 @@ verify index contents. Neither probe calls the LLM.
 A known retrieval dependency outage before turn persistence returns a safe
 `503`. A missing Chroma index for a collection with ready documents is
 treated as unavailable. Successful empty retrieval still produces an evidence refusal. BM25
-and reranking degradation retain their existing ranking fallbacks.
+degradation retains the vector fallback.
 A saved provider failure uses the existing HTTP 200 chat shape with
 `confidence="error"` and no citations or follow-ups. User authentication
 retains its own status handling. Unexpected exceptions return a generic
@@ -552,7 +459,9 @@ Use a Python 3.11 virtual environment with the project's requirements and
 The second command requires Docker Desktop's Linux engine. Add `--pull` if
 the `postgres:16` image is unavailable locally. The integration runner starts
 disposable PostgreSQL and Chroma storage, uses synthetic inputs and a mocked
-Groq client, and removes its test container after the run.
+Groq client, and removes its test container after the run. It targets
+`tests/integration/test_phase1a.py`. Run `tests/integration/test_ocr_runtime.py`
+separately in the disposable OCR runtime with Tesseract and empty test stores.
 
 ## Known limits and future proposals
 

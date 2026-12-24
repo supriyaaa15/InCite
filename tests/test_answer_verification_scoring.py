@@ -5,11 +5,9 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from types import SimpleNamespace
 
 import pytest
 
-from app.services.answer_verification import _make_request, segment_answer
 from scripts.score_answer_verification import read_json, score, validate_gold
 
 
@@ -37,7 +35,7 @@ def data():
     return gold, {"record_type": "fabricated_test", "gold_sha256": digest, "cases": rows}, digest
 
 
-def test_frozen_distribution_worksheet_and_production_input_gate(data):
+def test_frozen_distribution_and_review_worksheet(data):
     gold, _, _ = data
     cases = validate_gold(gold, fabricated=True)
     assert gold["state"] == "frozen"
@@ -63,18 +61,6 @@ def test_frozen_distribution_worksheet_and_production_input_gate(data):
         assert [q["claim_id"] for q in case["claims"]] == [
             f"G{i}" for i in range(1, len(case["claims"]) + 1)
         ]
-        snapshot = SimpleNamespace(passages=[
-            (SimpleNamespace(source_id=sid), body) for sid, body in case["evidence"].items()
-        ])
-        prompt, schema = _make_request(segment_answer(case["answer"]), snapshot)
-        encoded = json.loads(prompt.split("\nData:\n", 1)[1])
-        assert {p["source_id"]: p["text"] for p in encoded["passages"]} == case["evidence"]
-        assert encoded["segments"] == [
-            {"segment_id": segment.segment_id, "text": segment.text}
-            for segment in segment_answer(case["answer"])
-        ]
-        assert schema["type"] == "json_schema"
-        assert schema["json_schema"]["strict"] is True
         assert case["case_id"] in worksheet
         assert all(p in worksheet for p in case["evidence"].values())
         assert all(claim["reason"] in worksheet for claim in case["claims"])

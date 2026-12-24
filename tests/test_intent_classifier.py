@@ -25,7 +25,7 @@ from app.services.chat_service import IntentType, classify_intent
 
 def _q(message: str) -> IntentType:
     """Classify a message with an empty conversation history."""
-    return classify_intent(message, history=[])
+    return classify_intent(message)
 
 
 # ---------------------------------------------------------------------------

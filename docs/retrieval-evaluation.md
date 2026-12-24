@@ -87,7 +87,7 @@ Use identical questions, index versions, eligibility checks, and retrieval depth
 - **Precision@5** divides relevant hits by five, including unfilled slots.
 - **MRR@5** averages the reciprocal rank of the first relevant hit in the top five. A miss contributes zero.
 
-Use the [benchmark CLI](#benchmark-cli) with approved labeled inputs. Use a separate single-mode run for vector and hybrid. The comparison flag runs all three modes. The runner requires a depth of at least five and rejects logged retrieval failures and unexpected fallbacks. A valid empty result is a miss. The two-mode held-out pilot used a separate discovery run, then scored the saved rankings after checking every returned label.
+Use the [benchmark CLI](#benchmark-cli) with approved labeled inputs. Use a separate single-mode run for vector and hybrid. The comparison flag runs vector and hybrid. For the historical three-mode benchmark, use the [archived revision](codebase-guide.md#retired-experiments). The runner requires a depth of at least five and rejects logged retrieval failures and unexpected fallbacks. A valid empty result is a miss. The two-mode held-out pilot used a separate discovery run, then scored the saved rankings after checking every returned label.
 
 Record cold and warm latency separately on the same hardware. Warm each mode and rotate the mode order for paired timing. Record query count alongside nearest-rank p50 and p95. Keep returned IDs and per-question results outside Git. See [ADR 007](decisions/007-hybrid-retrieval-default.md) for the provisional findings.
 
@@ -256,7 +256,7 @@ The evaluation uses disposable SQLite eligibility tables and a temporary
 Chroma collection. One warmup precedes the paired runs, and arm order
 alternates. The runner uses the same read-only snapshot and network-disabled
 setup as the contextual rewrite pilot. [Fixture](../scripts/query_expansion_pilot.json)
-[Runner](../scripts/evaluate_query_expansion.py)
+The [experiment archive](codebase-guide.md#retired-experiments) records the historical runner and revision.
 
 The expansion decision matched the frozen expectation for 11 of 12 cases.
 Here, a tie means both Recall@5 and first relevant rank stayed the same.

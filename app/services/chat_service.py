@@ -349,7 +349,7 @@ _RECOMMEND_PHRASES = frozenset([
 ])
 
 
-def classify_intent(message: str, history: list[str]) -> IntentType:  # noqa: ARG001
+def classify_intent(message: str) -> IntentType:
     """
     Rule-based intent classification. O(n) in keyword count, 0 API calls.
     QUESTION is the safe default — misclassification degrades to a normal
@@ -440,7 +440,7 @@ def send_message(
         return session, reply, "", [], None, [], [], [], saved.id, True, False
 
     # ── Intent classification ───────────────────────────────────────────
-    intent = classify_intent(message_text, recent_user_messages)
+    intent = classify_intent(message_text)
 
     # ── Retrieval ─────────────────────────────────────────────────
     # RECOMMEND and COMPARE use a broader top_k so every document has a
@@ -458,10 +458,7 @@ def send_message(
               elapsed_ms=round((time.perf_counter() - rewrite_start) * 1000, 3))
 
     retrieval_start = time.time()
-    search = retrieval_service.retrieve
-    if settings.QUERY_EXPANSION_ENABLED and intent == IntentType.QUESTION and settings.RETRIEVAL_MODE == "hybrid":
-        search = retrieval_service.retrieve_with_expansion
-    retrieved = search(collection_id, retrieval_query, db, top_k=retrieval_top_k)
+    retrieved = retrieval_service.retrieve(collection_id, retrieval_query, db, top_k=retrieval_top_k)
     retrieval_time_ms = int((time.time() - retrieval_start) * 1000)
 
     # Full chunk_text kept internal — only used to build LLM prompts.

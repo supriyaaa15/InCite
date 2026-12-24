@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Retired the internal answer verifier, optional query expansion, and CrossEncoder reranking. Hybrid retrieval remains the default and vector-only retrieval remains available for comparison. Historical results and reproduction revisions are in the [codebase guide](docs/codebase-guide.md#retired-experiments).
+- Removed unused debug code, styles, sample PDFs, older screenshots, and Vercel configuration. Added a [codebase guide](docs/codebase-guide.md) for studying the active application.
+
 - Closed Release 3 after manual acceptance and verified deployment of the approved fixes. The PDF reader and manual chart interpretation passed acceptance on the earlier local deployment. Automated checks covered the final backend prompt and context fixes. Live answer completeness on the final backend remains unverified. Automatic figure retrieval remains phrasing-sensitive, with manual PDF and page selection accepted as a fallback. Handwriting OCR remains limited and LLM answers can vary. Feature freeze remains in effect.
 
 - Stabilized PDF reader rendering when scrollbars, zoom or the reading area change size.

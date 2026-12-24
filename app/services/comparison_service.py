@@ -20,7 +20,6 @@ GenerationUnavailable for the chat service to persist as a failed turn.
 
 from pydantic import BaseModel, Field
 
-from app.core.config import settings
 from app.core.llm import generate, get_llm
 from app.schemas.chat import ComparisonSection, RecommendedDocument
 

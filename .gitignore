@@ -10,7 +10,6 @@ venv/
 
 # Uploads — never commit user files
 uploads/
-!uploads/.gitkeep
 
 # Node / frontend
 frontend/node_modules/

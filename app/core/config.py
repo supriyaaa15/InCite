@@ -38,14 +38,10 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL_DIR: str = "/opt/incite/models"
 
     # Hybrid retrieval (Phase 4 & Phase 6). RETRIEVAL_MODE controls whether
-    # BM25 + RRF and CrossEncoder reranking are used alongside vector search.
+    # BM25 and RRF are used alongside vector search.
     # "vector" = vector search only. "hybrid" = BM25 + Chroma vector + RRF.
-    # "hybrid_rerank" = BM25 + Chroma vector + RRF (top-15) + CrossEncoder rerank.
-    RETRIEVAL_MODE: Literal["vector", "hybrid", "hybrid_rerank"] = "hybrid"
-    QUERY_EXPANSION_ENABLED: bool = False
+    RETRIEVAL_MODE: Literal["vector", "hybrid"] = "hybrid"
     BM25_RRF_K: int = 60
-    RERANK_POOL_K: int = 15
-    RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
     @field_validator("RETRIEVAL_MODE", mode="before")
     @classmethod
@@ -78,8 +74,6 @@ class Settings(BaseSettings):
     VISUAL_QA_ENABLED: bool = False
     VISION_MODEL: str = "qwen/qwen3.8-27b"
     VISION_TIMEOUT_SECONDS: float = Field(25, gt=0, le=45)
-    VERIFICATION_ENABLED: bool = False
-    VERIFICATION_MODEL: Literal["openai/gpt-oss-120b", "openai/gpt-oss-20b"] = "openai/gpt-oss-120b"
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 

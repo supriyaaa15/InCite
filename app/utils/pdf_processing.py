@@ -1,9 +1,4 @@
-"""
-PDF loading + chunking. Originally prototyped in scripts/test_ingestion.py
-(Day 3-4) as a standalone script; promoted here once proven correct, so
-both the real app (ingestion_service.py) and the test scripts share one
-implementation instead of two copies drifting apart.
-"""
+"""Extract physical PDF pages and split their contents into overlapping chunks."""
 
 import re
 from threading import Lock
@@ -109,22 +104,6 @@ def iter_pages(pdf_path: str, *, check_active=None):
                     text = scans.extract(page)
                 if text.strip():
                     yield i, text
-
-
-def load_pages(pdf_path: str) -> list[tuple[int, str | TablePage]]:
-    """
-    Collects the page records from iter_pages. Physical page numbers start at 1.
-
-    Uses PyMuPDF (fitz) instead of pdfplumber — measured via the
-    ingestion timing instrumentation (see ingestion_service.py) as the
-    dominant bottleneck on larger PDFs: pdfplumber's PDF Loading stage
-    alone was 44.48s of a 47.11s total on a 30-page document. PyMuPDF's
-    C-based rendering engine is dramatically faster for plain text
-    extraction, at the cost of less sophisticated layout/table detection
-    than pdfplumber — an acceptable trade-off here since this pipeline
-    only needs raw extractable text, not structured layout data.
-    """
-    return list(iter_pages(pdf_path))
 
 
 def chunk_text(text: str | TablePage, chunk_size: int, overlap: int) -> list[str]:
