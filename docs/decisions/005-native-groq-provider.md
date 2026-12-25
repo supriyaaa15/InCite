@@ -55,5 +55,5 @@ legacy request fingerprints for the three structured schemas, error paths,
 request counts and order, timeouts, attribution, and prompt boundaries.
 A clean Python 3.11 install passed `pip check`, 123 unit-runner tests, and
 33 PostgreSQL/Chroma integration tests.
-See the [engineering log](../engineering-log.md) for clean-environment
+See the [engineering log](../archive/engineering-log.md) for clean-environment
 verification and limitations.

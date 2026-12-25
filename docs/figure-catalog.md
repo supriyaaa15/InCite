@@ -12,6 +12,14 @@ Run the following with the application's configured storage, database, and pinne
 python -m app.services.figure_catalog
 ```
 
+For Compose, first follow the [backup and app replacement procedure](docker-engineering-guide.md#10-safe-rebuild-rollout-and-rollback). Use the running deployment's project, Compose files, and reviewed image override for the one-shot job:
+
+```bash
+docker compose run --rm --no-deps --entrypoint python app -m app.services.figure_catalog
+```
+
+Keep the regular app stopped until the job succeeds and ready-document counts match. The job uses the existing database and mounts and makes no provider calls. Before restoring an older app image, verify that it knows how to clean up figure records. If it predates catalog cleanup, keep document writes paused while reconciling the derived figure namespaces. Preserve the text index.
+
 Backfill streams ready document IDs in batches and skips completed catalog versions. The completion marker is written last, and partial records are excluded from search. Rerunning resumes after interruption or retries failures. A failed figure catalog build leaves the document ready for ordinary text use. Each pass catalogs at most 128 usable regions per PDF. Figures without searchable local text may be absent. No additional dependencies or database migrations are required.
 
 Eligibility is checked before opening original PDFs, before provider handoff and again before saving findings. The existing collection artifact lock orders catalog publication against physical deletion. Durable cleanup removes the corresponding figure records and completion marker. Text passages are matched to the exact eligible SQL chunks before and after generation. The application releases database transactions before waiting on the provider. An eligibility change during the provider wait suppresses the answer and citations. Bytes already sent cannot be recalled.

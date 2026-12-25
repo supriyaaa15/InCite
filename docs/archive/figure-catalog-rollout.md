@@ -1,4 +1,6 @@
-# Collection-wide visual Q&A rollout
+# Collection-wide visual Q&A rollout record
+
+These gates and acceptance cases describe the original rollout. Follow the [current figure backfill guide](../figure-catalog.md#backfill-and-deletion) and [Docker guide](../docker-engineering-guide.md) for operational instructions.
 
 ## Recovery and rollout gates
 

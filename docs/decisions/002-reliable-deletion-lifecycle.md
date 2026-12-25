@@ -119,7 +119,7 @@ erasure, and redaction of retained transcripts are outside this milestone.
 
 ## Verification
 
-See the [engineering log](../engineering-log.md) for the unit, migration, and
+See the [engineering log](../archive/engineering-log.md) for the unit, migration, and
 disposable PostgreSQL and Chroma test results. The 17-document regression
 exercises the real worker and verifies both progress for the unlocked
 collection and recovery of deferred work. A Linux container verified POSIX

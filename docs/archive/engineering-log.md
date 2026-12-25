@@ -2,7 +2,7 @@
 
 This log records decisions, experiments, and verification as they happened.
 Test counts and deployment observations apply to the milestone where they
-appear. See the [architecture guide](architecture.md) for the current design.
+appear. See the [architecture guide](../architecture.md) for the current design.
 
 ## Release 3 manual acceptance and feature freeze
 
@@ -181,7 +181,7 @@ daemon source, access mode, propagation and relevant options. It saves the
 candidate's mount inspection and allowlisted diagnostics before a failed
 container can be removed. Verify the created container before starting it,
 then check the running container and capture any failure before rollback.
-See the [rollout procedure](docker-engineering-guide.md#10-safe-rebuild-rollout-and-rollback).
+See the [rollout procedure](../docker-engineering-guide.md#10-safe-rebuild-rollout-and-rollback).
 
 Release 2 also returned HTTP 500 for one saved conversation. History
 response validation required `citations.*.excerpt` for every item, and
@@ -214,7 +214,7 @@ navigation. Neither the PDF nor historical database records are modified.
 
 The overlay uses CSS pixels from the PDF.js viewport, keeping the output
 independent of the canvas backing-buffer resolution. See the [coordinate
-and lifecycle notes](architecture.md#region-level-visual-citations). The
+and lifecycle notes](../architecture.md#region-level-visual-citations). The
 highlight establishes which figure region was sent. It does not verify
 claims in the answer.
 
@@ -238,7 +238,7 @@ The backend requires per-message consent and leaves the feature disabled
 by default. JSON responses can cite only the supplied figure label.
 A new version-2 record in the existing manifest column records PDF and
 crop hashes and the canonical region. It leaves the version-1 text
-verifier unchanged. See [architecture](architecture.md#text-guided-visual-qa)
+verifier unchanged. See [architecture](../architecture.md#text-guided-visual-qa)
 for limits, coordinates and deletion boundaries.
 
 The initial focused run passed 118 tests, covering visual PDF handling,
@@ -378,7 +378,7 @@ improvements were not measured.
 
 ## Selective local OCR
 
-Previously, upload preflight rejected scan-only PDFs and a mixed document could become ready with scanned pages omitted. Structural validation now admits scans. The worker uses PyMuPDF to preserve native text and render eligible textless pages. The English Tesseract CLI runs offline and can be terminated independently on timeout. Its output follows the existing chunk, embedding and citation path. The [architecture guide](architecture.md#selective-scanned-page-ocr) describes detection, resource limits and deletion checks.
+Previously, upload preflight rejected scan-only PDFs and a mixed document could become ready with scanned pages omitted. Structural validation now admits scans. The worker uses PyMuPDF to preserve native text and render eligible textless pages. The English Tesseract CLI runs offline and can be terminated independently on timeout. Its output follows the existing chunk, embedding and citation path. The [architecture guide](../architecture.md#selective-scanned-page-ocr) describes detection, resource limits and deletion checks.
 
 The disposable Linux candidate passed six extraction and subprocess checks and five worker integration checks using PostgreSQL 16, embedded Chroma and the read-only MiniLM snapshot. Real OCR recovered the printed synthetic sentence exactly. Hybrid retrieval ranked the expected chunk first and the public citation formatter returned physical page 1 for the scan-only PDF and page 3 for the mixed PDF. Other checks covered blank pages, failure cleanup after a batch write and deletion during OCR. No provider participated. The existing Chroma telemetry warning appeared during the successful checks.
 
@@ -398,7 +398,7 @@ Two recognition calls took 0.55 and 0.75 seconds on the small synthetic page. Do
 
 ## Phase 1A — Ready-only retrieval
 
-Stale Chroma entries could supply text after their SQL document had been deleted or before ingestion finished. All chat intents now receive evidence from a shared PostgreSQL eligibility check. [ADR 001](decisions/001-postgresql-document-eligibility.md) explains the decision and the alternatives.
+Stale Chroma entries could supply text after their SQL document had been deleted or before ingestion finished. All chat intents now receive evidence from a shared PostgreSQL eligibility check. [ADR 001](../decisions/001-postgresql-document-eligibility.md) explains the decision and the alternatives.
 
 - `app/repositories/document_repository.py` queries candidate IDs, collection, and ready status in one SQL statement.
 - `app/services/retrieval_service.py` gates all retrieval modes, refills from bounded candidates, and uses verified filenames for citations.
@@ -439,7 +439,7 @@ The integration tests use Chroma **0.5.15** through the application’s embedded
 - The suite verified ready-only vector and hybrid retrieval, eligible BM25-only hydration, rejection of mismatched Chroma metadata, eligible reranker inputs, authorized prompts and history, and refusal across QA, comparison, and recommendation when all evidence is invalid. PostgreSQL returned `22012` for a deliberately injected division by zero on the eligibility read. The application rolled back, persisted the refusal, and made no model call.
 - Each run removed its disposable container and scratch directory. The model adapters, PDF ingestion pipeline, and races after the eligibility read remain outside this verification.
 
-**Tradeoffs.** A follow-up can refer to what the user previously said when current retrieval returns eligible evidence. If only the assistant named the comparison targets, the app asks for clarification. Retrieval still uses the current question as submitted. User text can contain assertions or copied excerpts, so prompts label it as request context and use freshly retrieved excerpts for document claims. No schema change or summarization call is required. See [ADR 001](decisions/001-postgresql-document-eligibility.md#historical-prompt-context) for the alternatives.
+**Tradeoffs.** A follow-up can refer to what the user previously said when current retrieval returns eligible evidence. If only the assistant named the comparison targets, the app asks for clarification. Retrieval still uses the current question as submitted. User text can contain assertions or copied excerpts, so prompts label it as request context and use freshly retrieved excerpts for document claims. No schema change or summarization call is required. See [ADR 001](../decisions/001-postgresql-document-eligibility.md#historical-prompt-context) for the alternatives.
 
 ## Phase 1A — Pre-commit cleanup
 
@@ -456,7 +456,7 @@ Document and collection DELETE now commit a durable request and return
 are excluded from retrieval. Archived collections reject uploads and new
 chat turns. Owner-only chat history is retained. Phase 1A's prompt and
 retrieval safety checks still apply. Physical cleanup remains pending.
-See [ADR 002](decisions/002-reliable-deletion-lifecycle.md) for the state
+See [ADR 002](../decisions/002-reliable-deletion-lifecycle.md) for the state
 and transaction boundaries.
 
 The disposable PostgreSQL 16.14 and Chroma 0.5.15 runner passed 82 native
@@ -494,7 +494,7 @@ ingestion write can finish after DELETE is accepted, but cleanup cannot
 finish while that writer holds the lock. The embedded Chroma deployment
 supports one application process per persistent store. Before rollout,
 stop old writers and apply `alembic upgrade head` before starting the
-upgraded application. See [ADR 002](decisions/002-reliable-deletion-lifecycle.md)
+upgraded application. See [ADR 002](../decisions/002-reliable-deletion-lifecycle.md)
 for transaction boundaries, retry behavior, and deployment limits.
 
 Run both suites from the repository root in PowerShell.
@@ -560,7 +560,7 @@ metapackage, and neither is required by the Chroma or Groq adapter.
 The existing adapter pins and their shared transitive `langchain-core`
 remain in place. The runtime declaration count fell from 24 to 20.
 The Python requirements have no lockfile to regenerate. See
-[ADR 003](decisions/003-remove-unused-ai-dependencies.md).
+[ADR 003](../decisions/003-remove-unused-ai-dependencies.md).
 
 A fresh Windows Python 3.11.18 environment resolved and installed 135
 runtime distributions from those 20 declarations, excluding the virtual
@@ -601,7 +601,7 @@ missing-collection and malformed-text behavior, and the ranking, eligibility,
 and citation logic. Core's `Document` and embedding interface remain available.
 The benchmark still reconstructs the same IDs, and local scripts that check
 `isinstance(result, Document)` retain that type contract. The Groq adapter is
-unchanged. See [ADR 004](decisions/004-native-chroma-vector-retrieval.md).
+unchanged. See [ADR 004](../decisions/004-native-chroma-vector-retrieval.md).
 
 Removing `langchain-chroma` drops one installed distribution. NumPy and
 LangChain Core already existed in the dependency graph. Their previous
@@ -645,7 +645,7 @@ SDK. The provider owns request serialization and Pydantic tool parsing.
 Chat and comparison services still own prompts, retry order, user-facing
 fallbacks, and model attribution. LangChain Core still supplies retrieval
 documents and the embedding interface. See
-[ADR 005](decisions/005-native-groq-provider.md).
+[ADR 005](../decisions/005-native-groq-provider.md).
 
 The audit matched 32 ordinary mock cases and four chat orchestration cases.
 The production regression tests compare exact request bodies against the
@@ -691,7 +691,7 @@ The type validates text and metadata, copies the outer metadata dictionary,
 retains mutable fields and value equality, and defaults the optional ID to
 `None`. Numeric ID coercion remains available. The vector hit list and
 lookup use the same chunk object. The API continues to serialize citation
-dictionaries. See [ADR 006](decisions/006-remove-langchain-core.md).
+dictionaries. See [ADR 006](../decisions/006-remove-langchain-core.md).
 
 The direct query helper uses the cached SentenceTransformer and the same
 one-element input batch. An offline comparison against the embedding module
@@ -733,7 +733,7 @@ retrieval result and a citation mapping.
 
 ## Offline answer-quality evaluation foundation
 
-Added [an offline review protocol](answer-evaluation.md) and a validator for
+Added [an offline review protocol](../answer-evaluation.md) and a validator for
 private saved answers, their exact prompt evidence, and the citation cards
 returned to the user. The validator summarizes reviewer judgments across five
 dimensions and leaves missing judgments pending. Structural validity allows
@@ -781,7 +781,7 @@ light and dark tokens and a local appearance preference that follows the OS by
 default. Existing screens now share a persistent protected layout with desktop
 sidebar collapse, native mobile navigation, breadcrumbs, and a skip link.
 The existing two-pane chat adapts to narrow widths while the sources-panel
-redesign remains deferred. See the [UI design guide](ui-design.md) for the
+redesign remains deferred. See the [UI design guide](../ui-design.md) for the
 tokens, component conventions, and API-dependent features.
 
 The PATH shims reported errors, so verification used the existing Node
@@ -1279,7 +1279,7 @@ passages. Historical K=5 order only partially reproduced, and MiniLM token
 estimates apply to the source block without measuring provider tokens.
 The sweep supports keeping the current default for this workload and
 does not establish generated answer quality improvements. See the
-[retrieval evaluation guide](retrieval-evaluation.md#retrieval-depth-sensitivity)
+[retrieval evaluation guide](../retrieval-evaluation.md#retrieval-depth-sensitivity)
 for the separate result sets, methodology, and limitations.
 
 
@@ -1624,7 +1624,7 @@ A frozen synthetic hybrid comparison moved two judged contextual cases from
 misses to rank one. It observed no judged losses or unexpected rewrites.
 All 126 focused tests passed, with two existing Pydantic deprecation warnings.
 The results support this narrow checkpoint and leave broader retrieval quality
-open. [Pilot methodology and per-case results](retrieval-evaluation.md#deterministic-contextual-rewrite-pilot)
+open. [Pilot methodology and per-case results](../retrieval-evaluation.md#deterministic-contextual-rewrite-pilot)
 
 For future RAG changes, keep the user question, search expression and evidence
 distinct. Test the pipeline seam with a paired corpus and independent labels
@@ -1650,7 +1650,7 @@ Document support stayed flat, and the second search added work. Expansion
 remains opt-in. This fixture already had perfect Recall@5 before expansion.
 It shows that the tested strategy did not help these cases, while leaving
 open whether harder vocabulary mismatches would benefit.
-[Pilot results](retrieval-evaluation.md#corpus-aware-query-expansion-pilot)
+[Pilot results](../retrieval-evaluation.md#corpus-aware-query-expansion-pilot)
 
 ## Answer evidence provenance
 
@@ -1706,7 +1706,7 @@ database locks before remote work, and check eligibility again before exposing
 results. Revalidation cannot recall an already transmitted snapshot.
 Schema validity, exact span checks and source integrity leave semantic
 entailment and completeness to a separate calibrated evaluation. See the
-[proposed human-reviewed pilot](answer-evaluation.md#proposed-human-reviewed-semantic-pilot).
+[proposed human-reviewed pilot](answer-evaluation.md#frozen-synthetic-semantic-pilot).
 
 The focused verification, Groq adapter, provenance and document-eligibility
 suites passed 138 tests with two existing Pydantic deprecation warnings. After
@@ -1902,7 +1902,7 @@ A–C comparative retrieval performance remains unmeasured.
 
 The multimodal development milestone is closed under a feature freeze. The
 cross-document reasoning failure remains a documented limitation of the
-portfolio release. [Figure catalog design](figure-catalog.md) ·
+portfolio release. [Figure catalog design](../figure-catalog.md) ·
 [Rollout and acceptance procedure](figure-catalog-rollout.md)
 
 ## Repository simplification
@@ -1911,7 +1911,7 @@ Retired the internal answer verifier, optional corpus-aware query expansion,
 and CrossEncoder reranking. The experiments addressed useful questions, but
 their measured outcomes did not justify maintaining separate runtime paths
 for this portfolio project. Saved outcomes, standalone fixtures, the offline
-verification scorer, and ADR 007 remain available. The [codebase guide](codebase-guide.md#retired-experiments)
+verification scorer, and ADR 007 remain available. The [codebase guide](../codebase-guide.md#retired-experiments)
 records the historical revisions and the limits of payload fingerprint reproduction.
 
 Hybrid MiniLM and BM25 retrieval still fuse ranks with RRF. Vector-only mode
@@ -1925,7 +1925,7 @@ dependency stacks are retained.
 
 Removed the obsolete ingestion debug runner and wrapper, dead styles,
 deployment configuration, and unlinked legacy assets. The portfolio images
-and diagram remain available. The [codebase guide](codebase-guide.md)
+and diagram remain available. The [codebase guide](../codebase-guide.md)
 describes the current execution paths and where to start reading.
 
 Offline verification on Windows used Python 3.11 and a disposable PostgreSQL

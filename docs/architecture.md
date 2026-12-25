@@ -159,7 +159,7 @@ numbers, document UUIDs, canonical chunk ID format, evidence manifests and
 citation interfaces. Scanned tables still enter through plain-text OCR when
 eligible. Tables across pages, borderless tables, structural headers in
 merged cells and table-region citations are outside this scope. The
-[engineering log](engineering-log.md#docling-proof-of-concept-and-table-ingestion-decision)
+[engineering log](archive/engineering-log.md#docling-proof-of-concept-and-table-ingestion-decision)
 records the isolated Docling comparison.
 
 ### Region-level visual citations
@@ -262,7 +262,7 @@ The message insert commits provenance and citations together. Migration
 Historical rows retain null with no provenance backfill. Downgrade drops
 provenance while preserving message content. Migration verification used
 disposable PostgreSQL. The local Release 3 rollout applied and verified this
-revision. See the [rollout record](engineering-log.md#release-3-manual-acceptance-and-feature-freeze).
+revision. See the [rollout record](archive/engineering-log.md#release-3-manual-acceptance-and-feature-freeze).
 
 The retained text evidence resolver reads PostgreSQL and requires the full
 original passage set, matching fingerprints, and ready documents in an active
@@ -389,8 +389,7 @@ The model still loads on first use. A lock prevents concurrent first
 requests from creating multiple models in one process. Successful
 initialization releases the lock for normal inference, and failed
 initialization can be retried. Native development can download the pinned
-default on demand, or can opt into the same offline settings. Hybrid mode
-keeps the optional CrossEncoder weights unloaded.
+default on demand, or can opt into the same offline settings.
 
 ### Operational diagnostics
 
@@ -467,4 +466,4 @@ separately in the disposable OCR runtime with Tesseract and empty test stores.
 
 - Eligibility is a snapshot. A request past the eligibility check can still finish during concurrent deletion. Retained history can include old citations and excerpts.
 - Cleanup assumes cooperating writers and one process per embedded store. See ADR 002 for recovery limits, including legacy artifacts with incomplete ownership data and Linux full-process crash verification.
-- The [historical design journal](design-decisions.md) records earlier provider, hosting, and retrieval choices. See the [engineering log](engineering-log.md) for the verification associated with each milestone.
+- See [design decisions](design-decisions.md) for current tradeoffs and the [documentation archive](archive/README.md) for experiments and rollout records.

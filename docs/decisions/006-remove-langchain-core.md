@@ -41,5 +41,5 @@ two type checks on lines 248 and 454.
 
 The regression suite exercises the local constructor, shared object
 identity, query call shape, Chroma distances and order, and the existing
-retrieval and provider behavior. The [engineering log](../engineering-log.md)
+retrieval and provider behavior. The [engineering log](../archive/engineering-log.md)
 records the MiniLM comparison, test counts, and clean dependency resolution.

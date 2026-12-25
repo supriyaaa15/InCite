@@ -228,7 +228,7 @@ Mobile navigation and drawers were exercised in Chrome's emulated viewport. Nati
 screen-reader interaction, and live-provider behavior remain unverified for
 this release. The [screenshot gallery](screenshots/) uses
 separate fictional fixtures. See the
-[engineering log](engineering-log.md#ui-redesign-release-verification) for
+[engineering log](archive/engineering-log.md#ui-redesign-release-verification) for
 details.
 
 ## Scope

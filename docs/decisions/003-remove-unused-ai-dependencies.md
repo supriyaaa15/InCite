@@ -41,5 +41,5 @@ and request latency are separate measurements.
 A clean Python 3.11 install omitted all four packages and passed
 `pip check`, 83 unit tests, and 33 PostgreSQL/Chroma integration tests.
 Offline adapter and utility checks passed. See the
-[engineering log](../engineering-log.md) for the resolved versions and
+[engineering log](../archive/engineering-log.md) for the resolved versions and
 test scope.

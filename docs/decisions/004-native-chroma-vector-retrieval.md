@@ -45,6 +45,6 @@ is authoritative would alter retrieval behavior and needs a separate review.
 Permanent tests exercise the production function against temporary Chroma
 with deterministic vectors, including distance ties, oversized result limits,
 empty or missing collections, filtering, null metadata, and missing text.
-See the [engineering log](../engineering-log.md) for the adapter comparison,
+See the [engineering log](../archive/engineering-log.md) for the adapter comparison,
 fresh install, and regression results. No performance or live provider
 comparison was made.

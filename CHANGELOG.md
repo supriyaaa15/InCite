@@ -115,4 +115,4 @@
 - Phase 1A restricts new chat evidence to ready documents in the authorized collection. Vector search, hybrid search, and reranking exclude chunks whose documents fail the PostgreSQL check. QA, comparison, and recommendation reuse the existing insufficient-context response when nothing eligible remains.
 - QA, comparison, and recommendation now use up to three earlier user messages to resolve follow-ups. Stored assistant replies stay in the visible transcript and are excluded from model prompts because their sources cannot be verified reliably.
 
-See [the engineering log](docs/engineering-log.md) and [ADR 001](docs/decisions/001-postgresql-document-eligibility.md).
+See [the engineering log](docs/archive/engineering-log.md) and [ADR 001](docs/decisions/001-postgresql-document-eligibility.md).
